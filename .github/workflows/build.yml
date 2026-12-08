@@ -16,7 +16,7 @@ jobs:
         pio: [platformio, pioarduino]
     runs-on: ${{ matrix.os }}
     steps:
-      # blink/platformio.ini expects both repos next to each other.
+      # The examples expect both repos next to each other.
       - uses: actions/checkout@v6
         with:
           path: Ambiq_Arduino
@@ -29,4 +29,5 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install ${{ matrix.pio }}==6.2.0
-      - run: pio run -d platform-ambiq/examples/blink
+      - run: pio run -d platform-ambiq/examples/hello
+      - run: pio run -d Ambiq_Arduino/test/selftest

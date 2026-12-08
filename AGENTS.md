@@ -11,9 +11,17 @@ Arduino core for Ambiq Apollo3 and Apollo510, consumed only through `platform-am
 - Code that differs per SoC goes in `cores/ambiq/soc/<family>/`, everything else is shared. A change to the shared layer updates both backends in the same commit.
 - Compiler flags, include paths and the list of compiled HAL files live in `platform-ambiq/builder/frameworks/arduino.py`.
 - No em dashes in docs or comments. No AI attribution in commits.
+- Run `test/renode/run.py` with `selftest`, `hello` and `deepsleep` after every change to the core. A fix starts with a test that fails.
 
 ## Easy to break
 
+- **Linking:** the builder links the core as objects, not as a library. From a library the linker drops files that only replace a weak or libc function, without a message. Functions that only libc calls also need `__attribute__((used))`.
+- **Sleep:** only through `am_hal_sysctrl_sleep()`, which has the workaround for erratum ERR028, and with PRIMASK set and BASEPRI at 0.
+- **System timer on Apollo3:** it can skip a compare (ERR026), and reads may add counts. Keep compare B, and do not read the timer in `millis()` without need. It restarts at every boot, because RAK's bootloader stops it.
+- **`s_now` and `s_tick` in `tick.c`:** read them together only with interrupts masked.
+- **UART:** its transmit interrupt comes when the FIFO drains to the trigger level, not while it is empty. Fill the FIFO before waiting for it.
+- **Pull-ups on Apollo3:** `AM_HAL_GPIO_PIN_PULLUP_WEAK` is 1.5 kOhm on the 14 pads that can be I2C.
+- **SCRATCH0 on Apollo3:** the HAL uses bits 0 and 1. Use SCRATCH1 for own flags.
 - **Apollo3 stack top:** RAK's bootloader rejects an image whose initial stack pointer is the end of RAM. `apollo3.ld` ends RAM 8 bytes early.
 - **Apollo3 page 0xFE000:** RAK's bootloader erases it before every application start.
 - **Apollo510 Lite above 0x594000:** factory radio firmware. Never link or write there, and never offer a chip erase.

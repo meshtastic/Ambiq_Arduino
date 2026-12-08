@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "am_mcu_apollo.h"
+#include <stdlib.h>
 
 #if defined(AM_PART_APOLLO3)
 #define IRQ_LIST "apollo3/irqs_apollo3.h"
@@ -16,10 +17,10 @@ typedef void (*vector_t)(void);
 extern uint32_t __StackTop[];
 void Reset_Handler(void);
 
+// Faults and interrupts without a handler. abort() prints the number of the exception and resets.
 void Default_Handler(void)
 {
-    for (;;)
-        ;
+    abort();
 }
 
 #define WEAK_HANDLER(name) void name(void) __attribute__((weak, alias("Default_Handler")));
