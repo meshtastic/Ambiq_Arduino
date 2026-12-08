@@ -1,0 +1,81 @@
+// Apollo3 Blue as far as the core uses it. Peripherals without a model are plain memory.
+
+cpu: CPU.CortexM @ sysbus
+    cpuType: "cortex-m4f"
+    nvic: nvic
+    PerformanceInMips: 48
+
+nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    priorityMask: 0xE0
+    systickFrequency: 48000000
+    IRQ -> cpu@0
+
+flash: Memory.MappedMemory @ sysbus 0x00000000
+    size: 0x100000
+
+sram: Memory.MappedMemory @ sysbus 0x10000000
+    size: 0x60000
+
+// Only the functions that the HAL calls. The entry of the page erase function is an undefined instruction.
+bootrom: Memory.MappedMemory @ sysbus 0x08000000
+    size: 0x1000
+    init:
+        WriteWord 0x50 0xDE00
+        WriteWord 0x74 0x6800  // read_word: ldr r0, [r0]
+        WriteWord 0x76 0x4770  // bx lr
+        WriteWord 0x78 0xDE00
+        WriteWord 0x9C 0xE030  // delay: b 0x100
+        WriteWord 0x100 0xBF00 // nop, for 3 cycles per turn
+        WriteWord 0x102 0x3801 // subs r0, #1
+        WriteWord 0x104 0xD1FC // bne 0x100
+        WriteWord 0x106 0x4770 // bx lr
+
+stimer: Timers.Apollo3_STimer @ sysbus 0x40008000
+    [0-7] -> nvic@[23-30]
+    8 -> nvic@22
+
+gpio: GPIOPort.Apollo3_GPIO @ sysbus 0x40010000
+    IRQ -> nvic@13
+
+uart0: UART.Apollo3_UART @ sysbus 0x4001C000
+    powerBit: 7
+    IRQ -> nvic@15
+
+uart1: UART.Apollo3_UART @ sysbus 0x4001D000
+    powerBit: 8
+    IRQ -> nvic@16
+
+pwrctrl: Miscellaneous.Apollo3_Power @ sysbus 0x40021000
+
+rstgen: Memory.ArrayMemory @ sysbus 0x40000000
+    size: 0x1000
+
+clkgen: Memory.ArrayMemory @ sysbus 0x40004000
+    size: 0x200
+    init:
+        WriteDoubleWord 0x18 0x1
+
+rtc: Memory.ArrayMemory @ sysbus 0x40004200
+    size: 0x200
+
+vcomp: Memory.ArrayMemory @ sysbus 0x4000C000
+    size: 0x1000
+
+cachectrl: Memory.ArrayMemory @ sysbus 0x40018000
+    size: 0x1000
+
+mcuctrl: Memory.ArrayMemory @ sysbus 0x40020000
+    size: 0x1000
+    init:
+        WriteDoubleWord 0x00C 0x21 // CHIPREV: B0
+        WriteDoubleWord 0x018 0x77 // FEATUREENABLE: BLE and burst available
+        WriteDoubleWord 0x350 0x38208200
+
+rststat: Memory.ArrayMemory @ sysbus 0x4FFFF000
+    size: 0x1000
+    init:
+        WriteDoubleWord 0x0 0x1
+
+// Read by the HAL to flush the bus
+syncread: Memory.ArrayMemory @ sysbus 0x5FFF0000
+    size: 0x1000
