@@ -1,0 +1,8 @@
+[submodule "system/hal_ambiq"]
+	path = system/hal_ambiq
+	url = https://github.com/AmbiqMicro/ambiqhal_ambiq.git
+	shallow = true
+[submodule "system/littlefs"]
+	path = system/littlefs
+	url = https://github.com/littlefs-project/littlefs.git
+	shallow = true

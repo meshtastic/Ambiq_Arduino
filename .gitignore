@@ -1,0 +1,5 @@
+.pio/
+.piopm
+.vscode/
+.claude/
+__pycache__/

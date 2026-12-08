@@ -1,0 +1,32 @@
+name: Build
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep push runs ubuntu-only; add windows on PRs.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+        # Meshtastic CI builds ESP32 with pioarduino and everything else with upstream PlatformIO.
+        pio: [platformio, pioarduino]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # blink/platformio.ini expects both repos next to each other.
+      - uses: actions/checkout@v6
+        with:
+          path: Ambiq_Arduino
+          submodules: true
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.repository_owner }}/platform-ambiq
+          path: platform-ambiq
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install ${{ matrix.pio }}==6.2.0
+      - run: pio run -d platform-ambiq/examples/blink

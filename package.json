@@ -1,0 +1,22 @@
+{
+  "name": "framework-arduinoambiq",
+  "description": "Arduino core for Ambiq Apollo3 Blue and Apollo510 series on the Ambiq HAL and FreeRTOS (PlatformIO only)",
+  "keywords": [
+    "ambiq",
+    "apollo3",
+    "apollo510",
+    "arduino",
+    "arduino-core",
+    "framework",
+    "platformio",
+    "freertos"
+  ],
+  "system": "*",
+  "url": "https://github.com/meshtastic/Ambiq_Arduino",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/meshtastic/Ambiq_Arduino.git"
+  },
+  "license": "LGPL-2.1-or-later",
+  "version": "0.1.0"
+}
