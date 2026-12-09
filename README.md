@@ -2,7 +2,7 @@
 
 Arduino core for the Ambiq Apollo3 Blue and Apollo510 series, built on the Ambiq HAL and FreeRTOS. It does not use Zephyr or mbed. PlatformIO only, through `platform-ambiq`.
 
-**Status:** nothing has run on hardware yet. On Apollo3, everything below works in the Renode emulator. The Apollo510 backend compiles, but has only pins and FreeRTOS. There is no BLE and no sound output yet.
+**Status:** nothing has run on hardware yet. On Apollo3, everything below works in the Renode emulator, and so does the SX1262 of the RAK11720 with RadioLib 7.8.1. The Apollo510 backend compiles, but has only pins and FreeRTOS. There is no BLE and no sound output yet.
 
 | Board | SoC | Backend |
 |---|---|---|
@@ -49,7 +49,7 @@ pio run -d platform-ambiq/examples/blink
 
 ## Test
 
-`test/selftest` and `test/peripherals` print PASS or FAIL for each test on the serial port. The same images run in Renode 1.17.1, and so do the examples of `platform-ambiq` except `blink`:
+`test/selftest` and `test/peripherals` print PASS or FAIL for each test on the serial port. The same images run in Renode 1.17.1, and so do the examples of `platform-ambiq` except `blink`. `test/renode/sx1262.cs` is a model of the radio, written from its datasheet. `lora_pingpong` runs on two emulated boards that share the air:
 
 ```
 pio run -d Ambiq_Arduino/test/selftest

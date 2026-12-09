@@ -393,7 +393,7 @@ static void testSpi()
     check("SPI has no power", !(*(volatile uint32_t *)0x40021008 & 0x7E));
 }
 
-// GetStatus of the SX1262. The device in the emulator sends back the command.
+// GetStatus of the SX1262
 static void testRadio()
 {
     digitalWrite(11, HIGH);
@@ -406,23 +406,11 @@ static void testRadio()
     SPI.begin();
     SPI.beginTransaction(SPISettings(4000000, MSBFIRST, SPI_MODE0));
     digitalWrite(11, LOW);
-    bool emulator = SPI.transfer(0xC0) == 0xA5;
+    SPI.transfer(0xC0);
     uint8_t status = SPI.transfer(0);
     digitalWrite(11, HIGH);
     SPI.endTransaction();
     check("radio answers", status != 0 && status != 0xFF, status);
-
-    // run.py compares what the device sees. A loopback cannot find a wrong mode.
-    static const uint32_t clocks[] = {48000000, 20000000, 10000000, 8000000, 4000000, 400000, 250000, 100000};
-    for (int i = 0; emulator && i < 8; i++) {
-        SPI.beginTransaction(SPISettings(clocks[i], i & 4 ? LSBFIRST : MSBFIRST, i & 3));
-        digitalWrite(11, LOW);
-        SPI.transfer(0x01);
-        digitalWrite(11, HIGH);
-        SPI.endTransaction();
-        Serial.printf("SPI settings %d\r\n", i);
-        delay(50);
-    }
     SPI.end();
 }
 
@@ -446,6 +434,24 @@ static size_t readRegisters(uint8_t reg, uint8_t *data, size_t size, bool stop)
     return n;
 }
 
+// The emulator has a device on SPI1 with CS on pad 1 that only listens. run.py compares what it sees, because a
+// loopback cannot find a wrong mode.
+static void spiSettings()
+{
+    static const uint32_t clocks[] = {48000000, 20000000, 10000000, 8000000, 4000000, 400000, 250000, 100000};
+    digitalWrite(1, HIGH);
+    pinMode(1, OUTPUT);
+    for (int i = 0; i < 8; i++) {
+        SPI1.beginTransaction(SPISettings(clocks[i], i & 4 ? LSBFIRST : MSBFIRST, i & 3));
+        digitalWrite(1, LOW);
+        SPI1.transfer(0x01);
+        digitalWrite(1, HIGH);
+        SPI1.endTransaction();
+        Serial.printf("SPI settings %d\r\n", i);
+        delay(50);
+    }
+}
+
 static void testWire()
 {
     check("I2C before begin", probe(DEVICE) == 4);
@@ -457,6 +463,7 @@ static void testWire()
         Serial.println("SKIP I2C, the device of the emulator is not there");
         return;
     }
+    spiSettings();
     int found = 0;
     for (int address = 1; address < 0x7F; address++)
         found += probe(address) == 0;

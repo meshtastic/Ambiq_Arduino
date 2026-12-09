@@ -13,6 +13,7 @@ import base64
 import os
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -50,26 +51,38 @@ class Renode:
     def number(self, text):
         return int(self.command(text), 0)
 
-    def start(self, elf, log, *setup):
-        """Loads a fresh machine. The emulation only runs inside run()."""
+    def start(self, elf, log, *setup, machines=("apollo3",)):
+        """Loads fresh machines with the same firmware, more than one share the air. The emulation only runs inside
+        run(). The setup applies to all of them."""
         self.keyword("ResetEmulation")
-        self.command("include @%s" % (HERE / "apollo3.cs").as_posix())
-        self.command('mach create "apollo3"')
-        self.command("machine LoadPlatformDescription @%s" % (HERE / "apollo3.repl").as_posix())
+        for name in ("apollo3.cs", "sx1262.cs"):
+            self.command("include @%s" % (HERE / name).as_posix())
+        if len(machines) > 1:
+            self.command('emulation CreateWirelessMedium "air"')
+        for machine in machines:  # all before the first run, so that their clocks start together
+            self.command('mach create "%s"' % machine)
+            self.command("machine LoadPlatformDescription @%s" % (HERE / "apollo3.repl").as_posix())
+            if len(machines) > 1:
+                self.command("connector Connect sysbus.gpio.radio air")
         self.command("emulation SetGlobalAdvanceImmediately true")
         self.command("logFile @%s true" % log.as_posix())  # true: write at once
-        for line in setup:
-            self.command(line)
-        self.command("sysbus LoadELF @%s" % pathlib.Path(elf).resolve().as_posix())
-        # Stands in for the bootloader: the CPU starts at address 0 and goes on with the application, also after a reset
-        for offset in (0, 4):
-            self.command("sysbus WriteDoubleWord %d `sysbus ReadDoubleWord %d`" % (offset, 0x14000 + offset))
-        self.command("sysbus.cpu VectorTableOffset 0")
+        for machine in machines:
+            self.command('mach set "%s"' % machine)
+            for line in setup:
+                self.command(line)
+            self.command("sysbus LoadELF @%s" % pathlib.Path(elf).resolve().as_posix())
+            # Stands in for the bootloader: the CPU starts at address 0 and goes on with the application, also after
+            # a reset
+            for offset in (0, 4):
+                self.command("sysbus WriteDoubleWord %d `sysbus ReadDoubleWord %d`" % (offset, 0x14000 + offset))
+            self.command("sysbus.cpu VectorTableOffset 0")
 
     def run(self, seconds):
         self.command('emulation RunFor "%s"' % seconds)
 
-    def output(self):
+    def output(self, machine=None):
+        if machine:
+            self.command('mach set "%s"' % machine)
         return base64.b64decode(self.command("sysbus.uart0 Output")).decode("ascii", "replace")
 
     def symbol(self, name):
@@ -157,12 +170,12 @@ def deepsleep(renode, elf, log, *setup):
     assert slept and 30000 <= int(slept[1]) <= 30002, renode.output()
 
 
-def wait_for(renode, text, seconds, step=0.1):
+def wait_for(renode, text, seconds, step=0.1, machine=None):
     for _ in range(int(seconds / step)):
-        if text in renode.output():
-            return renode.output()
+        if text in renode.output(machine):
+            return renode.output(machine)
         renode.run(step)
-    raise AssertionError("no '%s' in %s" % (text, renode.output()[-600:]))
+    raise AssertionError("no '%s' in %s" % (text, renode.output(machine)[-600:]))
 
 
 def play_peripherals(renode):
@@ -179,10 +192,10 @@ def play_peripherals(renode):
     # What the device on SPI sees
     for i, clock in enumerate([48000000, 16000000, 8000000, 8000000, 4000000, 375000, 250000, 93750]):
         wait_for(renode, "SPI settings %d" % i, 90, 0.02)
-        seen = [renode.command("sysbus.gpio.spidevice1 " + x) for x in ("ClockHz", "Mode", "LsbFirst")]
+        seen = [renode.command("sysbus.gpio.spidevice0 " + x) for x in ("ClockHz", "Mode", "LsbFirst")]
         assert [int(seen[0], 0), int(seen[1], 0), seen[2]] == [clock, i & 3, str(i >= 4)], (i, seen)
-    received = renode.command("sysbus.gpio.spidevice1 Received").lower().split()
-    assert received == ["c000"] + ["01"] * 4 + ["80"] * 4, received
+    received = renode.command("sysbus.gpio.spidevice0 Received").lower().split()
+    assert received == ["01"] * 4 + ["80"] * 4, received
 
     device = "sysbus.gpio.i2cbus.registers "
     stretch = renode.command(device + "StretchMicros"), renode.command(device + "Stretch")
@@ -301,6 +314,114 @@ def littlefs(renode, elf, log, *setup):
     print("  %d starts, %d power losses, %d page erases" % (starts[-1], losses, renode.number("sysbus.fs EraseOperations")))
 
 
+def inject(renode, payload, sync=0x24B4, sf=11, preamble=16, machine=None):
+    """A frame from a remote node on 869.525 MHz with LongFast modulation. 0x24B4 is Meshtastic's sync word."""
+    if machine:
+        renode.command('mach set "%s"' % machine)
+    renode.command('sysbus.gpio.radio Inject 869525000 %d 250000 1 0x%04X %d "%s"' % (sf, sync, preamble, payload))
+
+
+def mesh_header(to, sender, packet, flags, channel):
+    return struct.pack("<IIIBBBB", to, sender, packet, flags, channel, 0, 0).hex()
+
+
+def lora_listen(renode, elf, log, *setup):
+    renode.start(elf, log, *setup)
+    out = wait_for(renode, "radio ready", 5)
+    renode.run(0.5)
+    if setup:  # a fault of the TCXO, which the sketch has to report
+        assert "radio errors 0x" in renode.output(), renode.output()
+        return
+    assert renode.output() == "lora_listen\r\nradio ready\r\n", out
+    broadcast = mesh_header(0xFFFFFFFF, 0x12345678, 0xDEADBEEF, 0x63, 0x08) + "aa" * 20
+    direct = mesh_header(0x0A0B0C0D, 0x87654321, 0x00000001, 0x6A, 0x1F) + "55" * 100
+    radio = " rssi -60.0 snr 8.00"
+    frames = [
+        (broadcast, {}, "packet from !12345678 to !ffffffff id 0xdeadbeef hops 3/3 channel 0x08 len 36" + radio),
+        (direct, {}, "packet from !87654321 to !0a0b0c0d id 0x00000001 hops 2/3 channel 0x1f len 116" + radio),
+        ("0102030405060708", {}, "short packet len 8"),
+        (broadcast, {"sync": 0x3444}, None),  # LoRaWAN
+        (broadcast, {"sf": 10}, None),
+        (broadcast, {}, "packet from !12345678 to !ffffffff id 0xdeadbeef hops 3/3 channel 0x08 len 36" + radio),
+    ]
+    for payload, options, line in frames:
+        before = len(renode.output())
+        sleeps = renode.symbol("g_am_hal_sysctrl_sleep_count")
+        inject(renode, payload, **options)
+        renode.run(1.5)
+        new = renode.output()[before:]
+        assert new == (line + "\r\n" if line else ""), (line, new)
+        # Tickless idle: it only wakes up for a packet, and then sleeps again
+        count = renode.symbol("g_am_hal_sysctrl_sleep_count")
+        if line:
+            assert count > sleeps, "does not sleep while it listens"
+        else:
+            assert count == sleeps, "woke up for a frame that is not for it"
+    assert renode.command("sysbus.gpio.radio ChipMode") == "RX", "left continuous receive"
+    assert renode.number("sysbus.gpio.radio FramesSent") == 0, "transmitted"
+
+
+def pingpong_phases(renode, elf, log, *setup):
+    """One node, and pings whose start walks through its receive cycle: each must be heard."""
+    renode.start(elf, log, *setup)
+    wait_for(renode, "rx duty cycle", 5)
+    for n in range(1, 25):
+        inject(renode, (b"ping %d" % n).hex(), sync=0x1424, preamble=32)
+        # The node answers within 1 s and then starts its duty cycle again. 11 ms more per ping covers a cycle of up
+        # to 264 ms, ours and RadioLib's.
+        renode.run(1.2 + 0.011 * n)
+    out = renode.output()
+    missed = [n for n in range(1, 25) if not re.search(r"^received ping %d\b" % n, out, re.M)]
+    unanswered = [n for n in range(1, 25) if not re.search(r"^sent pong %d\b" % n, out, re.M)]
+    assert not missed and not unanswered, ("missed", missed, "not answered", unanswered)
+    assert not re.search(r"^.*(?:failed|timeout|errors|crc error).*$", out, re.M), out[-600:]
+
+
+def lora_pingpong(renode, elf, log, *setup):
+    if any("phases" in x for x in setup):
+        return pingpong_phases(renode, elf, log, *setup)
+    nodes = ("a", "b")
+    renode.start(elf, log, *setup, machines=nodes)
+    busy = any("busy channel" in x for x in setup)
+    modes = {node: set() for node in nodes}
+    for second in range(75):
+        renode.run(1)
+        if busy and second == 20:  # another network with a preamble of 16 s, longer than the time between two pings
+            for node in nodes:
+                inject(renode, "00" * 8, sync=0x3444, preamble=2000, machine=node)
+        for node in nodes:
+            renode.command('mach set "%s"' % node)
+            modes[node].add(renode.command("sysbus.gpio.radio ChipMode"))
+    for _ in range(50):  # lets an exchange on the air finish
+        if all(len(re.findall(r"^received ping\b", renode.output(node), re.M))
+               == len(re.findall(r"^sent pong\b", renode.output(node), re.M)) for node in nodes):
+            break
+        renode.run(0.1)
+    assert all("SLEEP_DUTY_CYCLE" in modes[node] for node in nodes), ("no duty cycle", modes)
+    out = {node: renode.output(node) for node in nodes}
+    count = {node: {what: len(re.findall(r"^%s\b" % what, out[node], re.M))
+                    for what in ("sent ping", "sent pong", "received ping", "received pong")} for node in nodes}
+    print("  " + ", ".join("%s: %d/%d pings, %d/%d pongs sent/received" % (
+        node, c["sent ping"], c["received ping"], c["sent pong"], c["received pong"]) for node, c in count.items()))
+    for node in nodes:
+        assert re.match(r"lora_pingpong\r\nradio ready\r\nrx duty cycle, \d+ ms on, \d+ ms off\r\n", out[node]), out[node]
+        bad = re.findall(r"^.*(?:failed|timeout|errors%s).*$" % ("" if busy else "|crc error"), out[node], re.M)
+        assert not bad, (node, bad)
+    a, b = count["a"], count["b"]
+    lost = 2 if any("DropFrames" in x for x in setup) else 0
+    if busy:
+        assert "channel busy" in out["a"] + out["b"], "CAD found nothing"
+        lost = None  # the foreign frame also hides frames
+    sent = a["sent ping"] + a["sent pong"] + b["sent ping"] + b["sent pong"]
+    heard = a["received ping"] + a["received pong"] + b["received ping"] + b["received pong"]
+    assert lost is None or heard == sent - lost, ("lost frames", sent, heard)
+    assert a["sent pong"] == a["received ping"] and b["sent pong"] == b["received ping"], "a ping without an answer"
+    assert a["received pong"] + b["received pong"] >= 3, "too few exchanges"
+    check_log(renode, log)  # waits until Renode has written the whole log
+    text = log.read_text(errors="replace")
+    assert busy or "no header within" not in text, "duty cycle too short for the header"
+
+
 TIMER = {
     "normal": [],
     "counter wraps after 2 s": ["sysbus.stimer StartCount 0xFFFF0000", "sysbus.stimer Reset"],
@@ -317,6 +438,18 @@ CASES = {
         "I2C device that stretches for all": ["sysbus.gpio.i2cbus.stretcher Present true"],
         "received data after the status": ["sysbus.iom%d FifoLagMicros 5" % i for i in range(3)],
         "IO master keeps old commands": ["sysbus.iom2 DisableKeepsCommand true", "sysbus.iom2 LateStop true"],
+    },
+    "lora_listen": {
+        "normal": [],
+        "TCXO slower than 5 ms": ["sysbus.gpio.radio TcxoStartMicros 7000"],
+        "TCXO needs more than 1.7 V": ["sysbus.gpio.radio TcxoMinVolts 1.8"],
+    },
+    "lora_pingpong": {
+        "normal": [],
+        "first frame lost": ["sysbus.gpio.radio DropFrames 1"],
+        "preamble needs 8 symbols": ["sysbus.gpio.radio DetectSymbols 8"],
+        "pings at every phase of the duty cycle": ['log "phases"'],
+        "busy channel": ['log "busy channel"'],
     },
     "i2c_scan": {
         "normal": [],

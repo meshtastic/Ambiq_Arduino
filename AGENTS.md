@@ -27,6 +27,8 @@ Arduino core for Ambiq Apollo3 and Apollo510, consumed only through `platform-am
 - **File system area:** any change of its place or size formats all devices. `CACHE_SIZE` must not become smaller.
 - **`getentropy()`:** must fail if there is no noise. libc goes on with fixed numbers if `_kill()` returns.
 - **Locks of libc:** empty in the toolchain. `__malloc_lock()` and the two wrapped functions in `main.cpp` replace those that we need.
+- **SX1262:** RadioLib's `startReceiveDutyCycleAuto()` leaves the header out of the datasheet rule for the receive windows, so `lora_pingpong` computes its own. `begin()` gives the TCXO 5 ms, whatever `setTCXO()` sets later.
+- **Radio model:** `test/renode/sx1262.cs` is as strict as the datasheet. If new radio code fails there, check the datasheet before relaxing the model.
 - **Pull-ups on Apollo3:** `AM_HAL_GPIO_PIN_PULLUP_WEAK` is 1.5 kOhm on the 14 pads that can be I2C.
 - **SCRATCH0 on Apollo3:** the HAL uses bits 0 and 1. Use SCRATCH1 for own flags.
 - **Apollo3 stack top:** RAK's bootloader rejects an image whose initial stack pointer is the end of RAM. `apollo3.ld` ends RAM 8 bytes early.
