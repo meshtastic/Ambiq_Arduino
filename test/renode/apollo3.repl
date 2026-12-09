@@ -37,6 +37,66 @@ stimer: Timers.Apollo3_STimer @ sysbus 0x40008000
 gpio: GPIOPort.Apollo3_GPIO @ sysbus 0x40010000
     IRQ -> nvic@13
 
+iom0: SPI.Apollo3_IOM @ sysbus 0x50004000
+    gpio: gpio
+    power: pwrctrl
+    index: 0
+    IRQ -> nvic@6
+
+iom1: SPI.Apollo3_IOM @ sysbus 0x50005000
+    gpio: gpio
+    power: pwrctrl
+    index: 1
+    IRQ -> nvic@7
+
+iom2: SPI.Apollo3_IOM @ sysbus 0x50006000
+    gpio: gpio
+    power: pwrctrl
+    index: 2
+    IRQ -> nvic@8
+
+iom3: SPI.Apollo3_IOM @ sysbus 0x50007000
+    gpio: gpio
+    power: pwrctrl
+    index: 3
+    IRQ -> nvic@9
+
+iom4: SPI.Apollo3_IOM @ sysbus 0x50008000
+    gpio: gpio
+    power: pwrctrl
+    index: 4
+    IRQ -> nvic@10
+
+iom5: SPI.Apollo3_IOM @ sysbus 0x50009000
+    gpio: gpio
+    power: pwrctrl
+    index: 5
+    IRQ -> nvic@11
+
+// In the place of the radio and of a WisBlock module
+spidevice1: SPI.Apollo3_SPIDevice @ gpio
+    gpio: gpio
+    iom: iom1
+    chipSelect: 11
+
+spidevice0: SPI.Apollo3_SPIDevice @ gpio
+    gpio: gpio
+    iom: iom0
+    chipSelect: 1
+
+i2cbus: I2C.Apollo3_I2CBus @ gpio
+    gpio: gpio
+    sda: 25
+    scl: 27
+
+registers: I2C.Apollo3_I2CDevice @ i2cbus 0x42
+
+// Stretches on every address, like some microcontrollers that act as a slave
+stretcher: I2C.Apollo3_I2CDevice @ i2cbus 0x6F
+    Present: false
+    StretchMicros: 30
+    StretchForeign: true
+
 uart0: UART.Apollo3_UART @ sysbus 0x4001C000
     powerBit: 7
     IRQ -> nvic@15

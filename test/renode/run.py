@@ -80,7 +80,8 @@ def check_log(log):
     text = log.read_text(errors="replace")
     assert "Machine started" in text, "no log"
     bad = [line for line in text.splitlines()
-           if ("[ERROR]" in line or "non existing" in line or "unhandled" in line.lower())
+           if ("[ERROR]" in line or "non existing" in line or "unhandled" in line.lower()
+               or "isn't supported by the peripheral" in line)  # wrong access width
            and "0x%x" % NOWHERE not in line]
     assert not bad, "\n".join(bad[:20])
 
