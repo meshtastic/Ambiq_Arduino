@@ -101,3 +101,5 @@ bool soc_uart_open(unsigned port, uint32_t baud, uint32_t format, unsigned rxPin
 }
 
 void soc_uart_close(unsigned port, unsigned rxPin, unsigned txPin) {}
+
+void soc_enter_bootloader(void) {}

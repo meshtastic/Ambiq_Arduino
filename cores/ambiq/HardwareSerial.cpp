@@ -181,6 +181,18 @@ void HardwareSerial::flush()
             vTaskDelay(1);
 }
 
+// The upload tool of RAK's bootloader sends "AT+BOOT\r\n" to the firmware
+static void watchBootCommand(uint8_t c)
+{
+    static const char command[] = "AT+BOOT\r";
+    static unsigned matched;
+    matched = c == command[matched] ? matched + 1 : c == command[0];
+    if (!command[matched]) {
+        matched = 0;
+        soc_enter_bootloader();
+    }
+}
+
 void HardwareSerial::irqHandler()
 {
     UART0_Type *uart = UARTn(_port);
@@ -189,6 +201,8 @@ void HardwareSerial::irqHandler()
         uint32_t data = uart->DR;
         if (data & UART0_DR_BEDATA_Msk) // a break, not a character
             continue;
+        if (this == &Serial)
+            watchBootCommand(data);
         if (next(_rxHead) != _rxTail) {
             s_rx[_port][_rxHead] = data;
             _rxHead = next(_rxHead);

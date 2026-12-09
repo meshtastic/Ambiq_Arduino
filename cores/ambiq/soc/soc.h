@@ -58,6 +58,9 @@ bool soc_fs_erase(uint32_t offset);
 // Offset and size in steps of 16, data in RAM and aligned to 4. Only once after each erase.
 bool soc_fs_program(uint32_t offset, const void *data, uint32_t size);
 
+// Restarts into the serial bootloader of the board, if it has one. Called in the handler of Serial's UART.
+void soc_enter_bootloader(void);
+
 // Shared, in interrupts.c. Calls the handlers of pins first + n for each bit n.
 void pin_irq(unsigned first, uint32_t pins);
 

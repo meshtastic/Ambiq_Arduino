@@ -9,6 +9,16 @@
 // The vectors and all interrupt handlers are in flash, which cannot be read while it is busy. So nothing may interrupt the
 // boot ROM functions, not even a handler above the FreeRTOS limit. The flash cache flushes itself.
 
+// RAK's bootloader waits for an upload instead of starting the firmware when the first byte of this page is 0xAA, the
+// value RAK's firmware writes for AT+BOOT. The bootloader erases the page before every application start.
+void soc_enter_bootloader(void)
+{
+    uint32_t flag = 0xFFFFFFAA; // in RAM, like all data for the boot ROM
+    __disable_irq();
+    am_hal_flash_program_main(AM_HAL_FLASH_PROGRAM_KEY, &flag, (uint32_t *)0xFE000, 1);
+    NVIC_SystemReset();
+}
+
 bool soc_fs_erase(uint32_t offset)
 {
     uint32_t size = __fs_end__ - __fs_start__;
