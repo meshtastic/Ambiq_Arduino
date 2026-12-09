@@ -11,7 +11,8 @@ Arduino core for Ambiq Apollo3 and Apollo510, consumed only through `platform-am
 - Code that differs per SoC goes in `cores/ambiq/soc/<family>/`, everything else is shared. A change to the shared layer updates both backends in the same commit.
 - Compiler flags, include paths and the list of compiled HAL files live in `platform-ambiq/builder/frameworks/arduino.py`.
 - No em dashes in docs or comments. No AI attribution in commits.
-- Run `test/renode/run.py` with `selftest`, `hello` and `deepsleep` after every change to the core. A fix starts with a test that fails.
+- Run `test/renode/run.py` with `selftest`, `peripherals`, `hello` and `deepsleep` after every change to the core, and with the example of the same name after a change to a library. A fix starts with a test that fails.
+- Write the model of a peripheral from the datasheet, not from our driver. If in doubt, make it stricter than the chip.
 
 ## Easy to break
 
@@ -20,6 +21,12 @@ Arduino core for Ambiq Apollo3 and Apollo510, consumed only through `platform-am
 - **System timer on Apollo3:** it can skip a compare (ERR026), and reads may add counts. Keep compare B, and do not read the timer in `millis()` without need. It restarts at every boot, because RAK's bootloader stops it.
 - **`s_now` and `s_tick` in `tick.c`:** read them together only with interrupts masked.
 - **UART:** its transmit interrupt comes when the FIFO drains to the trigger level, not while it is empty. Fill the FIFO before waiting for it.
+- **IO masters on Apollo3:** without the HAL, whose driver needs 12 KB of RAM and can hang. Status, FIFO level and end of command lag behind each other, so wait for all three. Fill the FIFO before the command, and empty it after each one. Registers survive a power cycle if another IO master keeps the domain on.
+- **I2C scan:** a write without data must not go through the IO master. If a device stretches the clock, it reports an answer for every address.
+- **Flash writes:** with PRIMASK set, because vectors and handlers are in flash. In short pieces, because the UART has 32 bytes of buffer.
+- **File system area:** any change of its place or size formats all devices. `CACHE_SIZE` must not become smaller.
+- **`getentropy()`:** must fail if there is no noise. libc goes on with fixed numbers if `_kill()` returns.
+- **Locks of libc:** empty in the toolchain. `__malloc_lock()` and the two wrapped functions in `main.cpp` replace those that we need.
 - **Pull-ups on Apollo3:** `AM_HAL_GPIO_PIN_PULLUP_WEAK` is 1.5 kOhm on the 14 pads that can be I2C.
 - **SCRATCH0 on Apollo3:** the HAL uses bits 0 and 1. Use SCRATCH1 for own flags.
 - **Apollo3 stack top:** RAK's bootloader rejects an image whose initial stack pointer is the end of RAM. `apollo3.ld` ends RAM 8 bytes early.
@@ -39,6 +46,10 @@ To update, replace every file, including `LICENSE.md`, with the one from the new
 - Match `tskKERNEL_VERSION_NUMBER` in `include/task.h`, with datasource `github-tags` and package `FreeRTOS/FreeRTOS-Kernel`.
 - Use the versioning `regex:^V(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$`. `semver-coerced`, the setting in the Meshtastic firmware, does not fit: it reads the old tag `V202110.00-SMP` as 202110.0.0 and does not treat tags with an uppercase `V` as stable.
 - Renovate changes only the version string. A CI job has to copy the files on the Renovate branch, or the pull request claims a version that it does not contain. The hosted Renovate app blocks `postUpgradeTasks` by default.
+
+## Updating littlefs
+
+Move the submodule to a release tag, and check that `LFS_DISK_VERSION` and `struct lfs_config` are the same. Then run `run.py` with `littlefs`, which cuts the power at every step of a save, and with `peripherals`.
 
 ## Updating the HAL
 

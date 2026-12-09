@@ -4,13 +4,13 @@ Firmware that uses this core is combined with GPL-3.0 code (Meshtastic). Everyth
 
 | Component | Where | License | Form |
 |---|---|---|---|
-| Core, variants, tests | `cores/`, `variants/`, `test/` | LGPL-2.1-or-later | source |
+| Core, libraries, variants, tests | `cores/`, `libraries/`, `variants/`, `test/` | LGPL-2.1-or-later | source |
 | Arduino API: `Print`, `Printable`, `Stream`, `WString`, `WCharacter`, `avr/` | `cores/ambiq/` | LGPL-2.1-or-later, `avr/pgmspace.h` MIT | source, copied from `nRF54_Arduino` at `29c49033`, some files fixed |
 | `am_mcu_apollo.h` for Apollo5 | `cores/ambiq/soc/apollo5/` | BSD-3-Clause, derived from the Ambiq HAL | source |
 | Ambiq HAL and device headers | `system/hal_ambiq` | BSD-3-Clause, with the exceptions below | source |
 | Apollo3 BLE controller patches | `am_hal_ble.c`, `am_hal_ble_patch*.c` in the HAL | BSD-3-Clause | **binary data in C**, accepted 2026-12-08 |
 | FreeRTOS kernel V11.3.3, subset | `system/FreeRTOS-Kernel` | MIT | source, copied |
-| littlefs | `system/littlefs` | BSD-3-Clause | source |
+| littlefs v2.11.3 | `system/littlefs` | BSD-3-Clause | source |
 | CMSIS core headers | PlatformIO package `framework-cmsis` | Apache-2.0 | source |
 | newlib, libgcc, libstdc++ | toolchain | BSD style; GPL-3.0 with the GCC runtime exception | library |
 

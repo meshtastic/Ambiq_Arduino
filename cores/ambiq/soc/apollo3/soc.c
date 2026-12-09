@@ -49,7 +49,64 @@ void pinMode(uint32_t pin, uint32_t mode)
         cfg.ePullup = has_i2c_pullup(pin) ? AM_HAL_GPIO_PIN_PULLUP_24K : AM_HAL_GPIO_PIN_PULLUP_WEAK;
     else if (mode == INPUT_PULLDOWN && pin == 20) // the only pad with a pull-down
         cfg.ePullup = AM_HAL_GPIO_PIN_PULLDOWN;
+
+    // Keep the edge of attachInterrupt()
+    am_hal_gpio_pincfg_t old = {0};
+    am_hal_gpio_pinconfig_get(pin, &old);
+    cfg.eIntDir = old.eIntDir;
     am_hal_gpio_pinconfig(pin, cfg);
+}
+
+bool soc_pin_irq_enable(unsigned pin, unsigned mode)
+{
+    am_hal_gpio_pincfg_t cfg = {0}; // the HAL does not fill all fields
+    if (am_hal_gpio_pinconfig_get(pin, &cfg))
+        return false;
+    am_hal_gpio_intdir_e edge = mode == RISING    ? AM_HAL_GPIO_PIN_INTDIR_LO2HI
+                                : mode == FALLING ? AM_HAL_GPIO_PIN_INTDIR_HI2LO
+                                                  : AM_HAL_GPIO_PIN_INTDIR_BOTH;
+    uint32_t enabled = pin < 32 ? GPIO->INT0EN : GPIO->INT1EN;
+    if ((enabled >> (pin & 31) & 1) && cfg.eGPInput == AM_HAL_GPIO_PIN_INPUT_ENABLE && cfg.eIntDir == edge)
+        return true; // without losing an edge that is pending
+    cfg.eGPInput = AM_HAL_GPIO_PIN_INPUT_ENABLE;
+    cfg.eIntDir = edge;
+    am_hal_gpio_pinconfig(pin, cfg);
+    am_hal_gpio_interrupt_clear(1ULL << pin); // the new direction can look like an edge
+    NVIC_SetPriority(GPIO_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY + 1);
+    NVIC_EnableIRQ(GPIO_IRQn);
+    am_hal_gpio_interrupt_enable(1ULL << pin);
+    return true;
+}
+
+void soc_pin_irq_disable(unsigned pin)
+{
+    am_hal_gpio_interrupt_disable(1ULL << pin); // without changing the pin, which would read 0 with INTDIR_NONE
+}
+
+void GPIO_IRQHandler(void)
+{
+    uint64_t pins = 0;
+    am_hal_gpio_interrupt_status_get(true, &pins);
+    am_hal_gpio_interrupt_clear(pins); // before the handlers, so that an edge during a handler counts again
+    pin_irq(0, pins);
+    pin_irq(32, pins >> 32);
+    (void)GPIO->INT0STAT; // the clear must arrive before the handler returns, or it runs again
+}
+
+volatile uint32_t *(portOutputRegister)(uint32_t port)
+{
+    return &GPIO->WTA + port;
+}
+
+volatile uint32_t *(portInputRegister)(uint32_t port)
+{
+    return &GPIO->RDA + port;
+}
+
+void soc_chip_id(uint32_t id[2])
+{
+    id[0] = MCUCTRL->CHIPID0;
+    id[1] = MCUCTRL->CHIPID1;
 }
 
 void delayMicroseconds(uint32_t us)

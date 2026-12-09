@@ -13,3 +13,23 @@ int digitalRead(uint32_t pin)
     am_hal_gpio_state_read(pin, AM_HAL_GPIO_INPUT_READ, &state);
     return state;
 }
+
+unsigned long pulseIn(uint32_t pin, uint32_t state, unsigned long timeout)
+{
+    uint32_t start = micros();
+    while (digitalRead(pin) == (int)state) // a pulse that has already begun
+        if (micros() - start > timeout)
+            return 0;
+    while (digitalRead(pin) != (int)state)
+        if (micros() - start > timeout)
+            return 0;
+    uint32_t edge = micros();
+    while (digitalRead(pin) == (int)state)
+        if (micros() - start > timeout)
+            return 0;
+    return micros() - edge;
+}
+
+void tone(uint32_t pin, unsigned int frequency, unsigned long duration) {}
+
+void noTone(uint32_t pin) {}

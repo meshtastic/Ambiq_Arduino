@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "avr/dtostrf.h"
 #include "avr/pgmspace.h"
@@ -30,6 +31,20 @@ typedef uint16_t word;
 #define OUTPUT 1
 #define INPUT_PULLUP 2
 #define INPUT_PULLDOWN 3 // Apollo3 has a pull-down on pad 20 only, other pads become a plain input
+
+// For attachInterrupt(). There are no level interrupts.
+#define CHANGE 2
+#define FALLING 3
+#define RISING 4
+
+// For analogReference(). The range is 0 V to the reference. On purpose without the names for 2.4 and 3.0 V of the nRF
+// cores: code that uses them would compute wrong voltages.
+#define AR_INTERNAL_2_0 0
+#define AR_INTERNAL_1_5 1
+#define AR_INTERNAL AR_INTERNAL_2_0
+#define AR_DEFAULT AR_INTERNAL_2_0
+
+typedef enum { LSBFIRST = 0, MSBFIRST = 1 } BitOrder;
 
 #define PI 3.1415926535897932384626433832795
 #define HALF_PI 1.5707963267948966192313216916398
@@ -66,6 +81,41 @@ void pinMode(uint32_t pin, uint32_t mode);
 void digitalWrite(uint32_t pin, uint32_t value);
 int digitalRead(uint32_t pin);
 
+#define digitalPinToInterrupt(pin) (pin)
+// Returns 0 if it is not possible. The handler may call FreeRTOS functions that end in FromISR, but must not wait.
+int attachInterrupt(uint32_t pin, void (*handler)(void), uint32_t mode);
+void detachInterrupt(uint32_t pin);
+
+// Takes about 1 ms. Returns 0 for a pin without ADC. The source must charge 4 pF in 0.2 us, so a divider with high
+// resistors needs a capacitor at the pin.
+uint32_t analogRead(uint32_t pin);
+void analogReadResolution(int bits); // 10 after the start, the ADC has 14
+void analogReference(uint32_t reference);
+
+// Pins as bits of 32 bit registers, for libraries that bypass digitalWrite(). They are not safe against interrupts that
+// change another pin of the same register.
+#define digitalPinToPort(pin) ((pin) >> 5)
+#define digitalPinToBitMask(pin) (1UL << ((pin)&31))
+volatile uint32_t *portOutputRegister(uint32_t port);
+volatile uint32_t *portInputRegister(uint32_t port);
+#define portOutputRegister(port) portOutputRegister(port) // some libraries test for the macro
+#define portInputRegister(port) portInputRegister(port)
+
+// Length of the next pulse in us, 0 if there is none in time. In steps of 30.5 us.
+unsigned long pulseIn(uint32_t pin, uint32_t state, unsigned long timeout
+#ifdef __cplusplus
+                      = 1000000
+#endif
+);
+
+// There is no sound output yet, these do nothing
+void tone(uint32_t pin, unsigned int frequency, unsigned long duration
+#ifdef __cplusplus
+          = 0
+#endif
+);
+void noTone(uint32_t pin);
+
 uint32_t millis(void);
 uint32_t micros(void); // in steps of 30.5 us
 void delay(uint32_t ms);
@@ -82,6 +132,7 @@ static inline long map(long x, long inMin, long inMax, long outMin, long outMax)
 
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 
 #include "HardwareSerial.h"
 #include "WCharacter.h"
@@ -89,6 +140,23 @@ static inline long map(long x, long inMin, long inMax, long outMin, long outMax)
 
 using std::abs;
 using std::round;
+
+// Not for keys, use getentropy() for those
+static inline long random(long max)
+{
+    return max > 0 ? random() % max : 0;
+}
+
+static inline long random(long min, long max)
+{
+    return min >= max ? min : min + random(max - min);
+}
+
+static inline void randomSeed(unsigned long seed)
+{
+    if (seed)
+        srandom(seed);
+}
 
 template <class T, class L> auto min(const T &a, const L &b) -> decltype((b < a) ? b : a)
 {

@@ -79,6 +79,17 @@ USED off_t _lseek(int, off_t, int)
     return -1;
 }
 
+USED int _getpid()
+{
+    return 1;
+}
+
+// libc calls this through raise() if arc4random() gets no seed. It would go on with the same numbers on every device.
+USED int _kill(int, int)
+{
+    abort();
+}
+
 // A terminal, so that libc sends each line and does not wait for a full buffer
 USED int _isatty(int)
 {
@@ -102,6 +113,19 @@ USED void __malloc_unlock(struct _reent *)
 {
     if (xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED)
         xTaskResumeAll();
+}
+
+// Locks of libc, which are empty there. Each is a byte that is 0 at the start. Without them arc4random() can return the
+// same number in two tasks, or 0. Not with the scheduler suspended, because getentropy() runs with such a lock held.
+USED void __wrap___retarget_lock_acquire(void *lock)
+{
+    while (__atomic_test_and_set(lock, __ATOMIC_ACQUIRE))
+        vTaskDelay(1);
+}
+
+USED void __wrap___retarget_lock_release(void *lock)
+{
+    __atomic_clear(lock, __ATOMIC_RELEASE);
 }
 
 // Static variables in functions. Byte 0 of the guard: constructed. Byte 1: a task is at it.
