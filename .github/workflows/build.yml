@@ -31,3 +31,4 @@ jobs:
       - run: pip install ${{ matrix.pio }}==6.2.0
       - run: pio run -d platform-ambiq/examples/hello
       - run: pio run -d Ambiq_Arduino/test/selftest
+      - run: pio run -d Ambiq_Arduino/test/peripherals
