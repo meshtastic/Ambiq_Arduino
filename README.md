@@ -2,7 +2,7 @@
 
 Arduino core for the Ambiq Apollo3 Blue and Apollo510 series, built on the Ambiq HAL and FreeRTOS. It does not use Zephyr or mbed. PlatformIO only, through `platform-ambiq`.
 
-**Status:** nothing has run on hardware yet. On Apollo3, everything below works in the Renode emulator, and so does the SX1262 of the RAK11720 with RadioLib 7.8.1. The Apollo510 backend compiles, but has only pins and FreeRTOS. There is no BLE and no sound output yet.
+**Status:** on Apollo3, everything below works in the Renode emulator, and so does the SX1262 of the RAK11720 with RadioLib 7.8.1. On a RAK11722 (2026-12-09): serial, timing, the peripheral self-test, the SX1262, and BLE with NimBLE-Arduino 2.6.0 (`libraries/NimBLE-Arduino`, not in the emulator). Current draw is not measured yet. The Apollo510 backend compiles, but has only pins and FreeRTOS. There is no sound output yet.
 
 | Board | SoC | Backend |
 |---|---|---|

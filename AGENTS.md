@@ -59,3 +59,11 @@ Move the submodule to a release tag, and check that `LFS_DISK_VERSION` and `stru
 2. Compare the include list in `cores/ambiq/soc/apollo5/am_mcu_apollo.h` with both originals.
 3. Compare `irqs_*.h` with the `IRQn` enums in the device headers.
 4. Look for new files without a license text.
+
+## Updating NimBLE-Arduino
+
+`libraries/NimBLE-Arduino` is a patched copy of release 2.6.0. `libraries/NimBLE-Arduino/AMBIQ.md` lists every removed, added and patched file; the patches carry `Ambiq:` comments. To update, copy the new release, convert it to LF, remove and patch the same files, and check the settings in `cores/ambiq/ext_nimble_config.h` against the new `syscfg.h`.
+
+**TODO: track upstream with Renovate** (datasource `github-releases`, package `h2zero/NimBLE-Arduino`, version in `library.properties`), with the same caveat as above: a CI job has to apply the copy and the patches.
+
+The BLE controller cannot run in the emulator. `platform-ambiq/examples/ble_peripheral` is checked on the board with its `ble_check.py` (bleak on Windows, pairs with the PIN through WinRT).
