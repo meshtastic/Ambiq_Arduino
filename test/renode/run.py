@@ -10,6 +10,7 @@ Proves the logic of startup, kernel, tick and serial driver. Proves nothing abou
 of the real parts.
 """
 import base64
+import os
 import pathlib
 import re
 import subprocess
@@ -18,7 +19,7 @@ import time
 import xmlrpc.client
 
 HERE = pathlib.Path(__file__).resolve().parent
-PORT = 9999
+PORT = int(os.environ.get("RENODE_PORT", 9999))  # a different one for each run at the same time
 NOWHERE = 0x30000000  # no memory here, for the test of the hard fault
 
 
