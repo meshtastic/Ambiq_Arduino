@@ -21,6 +21,16 @@
 #define PIN_SPI_SCK 8
 #define PIN_SPI_MOSI 10
 
+// SX1262 control. NSS is a plain GPIO, because RadioLib drives it. DIO2 switches the antenna inside the module, but
+// RUI3 says it also reaches pad 14, so leave that pad unconfigured. DIO3 powers the TCXO.
+#define PIN_LORA_NSS 11
+#define PIN_LORA_DIO1 15
+#define PIN_LORA_BUSY 16
+#define PIN_LORA_RESET 17
+#define PIN_LORA_ANT_POWER 18      // HIGH = on as in RUI3, but Zephyr drives it low: to be measured on hardware
+#define LORA_TCXO_VOLTAGE 1.7f     // RUI3
+#define LORA_TCXO_STARTUP_US 10000 // RUI3
+
 // WisBlock connector, IO master 0. CS is pad 1.
 #define PIN_SPI1_MISO 6
 #define PIN_SPI1_SCK 5
