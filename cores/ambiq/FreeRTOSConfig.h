@@ -58,6 +58,15 @@
 
 // For NVIC_SetPriority(). Interrupts that call FreeRTOS functions must be in this range.
 #define configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY 2
+#ifndef __ASSEMBLER__
+// In interrupts.c, for NimBLE-Arduino, which knows it from the kernels of the ESP32 and nRF5 cores
+#ifdef __cplusplus
+extern "C" unsigned long uxGetCriticalNestingDepth(void);
+#else
+unsigned long uxGetCriticalNestingDepth(void);
+#endif
+#endif
+
 #define configLIBRARY_LOWEST_INTERRUPT_PRIORITY ((1 << configPRIO_BITS) - 1)
 
 // The same as register values

@@ -35,3 +35,9 @@ void pin_irq(unsigned first, uint32_t pins)
             handler();
     }
 }
+
+// 1 inside taskENTER_CRITICAL() or with interrupts masked, 0 otherwise. Not the depth: the port keeps that private.
+unsigned long uxGetCriticalNestingDepth(void)
+{
+    return __get_BASEPRI() || __get_PRIMASK();
+}
