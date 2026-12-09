@@ -156,8 +156,10 @@ static void testInterrupts()
     noInterrupts();
     digitalWrite(B, HIGH);
     digitalWrite(A, HIGH);
+    delayMicroseconds(10); // the writes reach the pins later on the chip
     interrupts();
-    check("handler detaches another pin", s_calls == 1 && s_callsB == 0, s_callsB);
+    delayMicroseconds(10); // and the core runs a few more instructions before it takes the interrupt
+    check("handler detaches another pin", s_calls == 1 && s_callsB == 0, s_calls * 10 + s_callsB);
     digitalWrite(A, LOW);
     digitalWrite(B, LOW);
 
@@ -200,12 +202,17 @@ static void testWakeup()
     detachInterrupt(2);
 }
 
+// Readings of both channels from one task. The pins of the board can be open or move, so a reading is only wrong if it
+// is closer to the other channel.
+static long s_analogRef[2];
+
 static int analogJob(int n)
 {
     int bad = 0;
-    uint32_t expected = analogRead(n ? PIN_A1 : PIN_A0);
-    for (int i = 0; i < 30; i++)
-        bad += labs((long)analogRead(n ? PIN_A1 : PIN_A0) - (long)expected) > 100;
+    for (int i = 0; i < 30; i++) {
+        long value = analogRead(n ? PIN_A1 : PIN_A0);
+        bad += labs(value - s_analogRef[!n]) < labs(value - s_analogRef[n]);
+    }
     return bad;
 }
 
@@ -224,6 +231,8 @@ static void testAnalog()
     Serial.printf(", 1.5 V %lu, A1 %lu\r\n", analogRead(PIN_A0), analogRead(PIN_A1));
     check("analogRead time in us", us < 1500, us);
     check("pin without ADC", analogRead(PIN_LED1) == 0);
+    s_analogRef[0] = analogRead(PIN_A0);
+    s_analogRef[1] = analogRead(PIN_A1);
     int bad = inTwoTasks(analogJob);
     check("analogRead in two tasks", bad == 0, bad);
     check("ADC has no power", !(*(volatile uint32_t *)0x40021008 & 1 << 9));
