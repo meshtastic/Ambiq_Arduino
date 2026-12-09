@@ -242,16 +242,34 @@ namespace Antmicro.Renode.Peripherals.Timers
             timer.LimitReached += () =>
             {
                 timer.Enabled = false;
-                cpuTime = 0; // the time of the event counts
-                action();
+                if(OnOtherMachine)
+                {
+                    // Our CPU may run right now, so the action waits for the next sync point, where all CPUs stop.
+                    // ponytail: up to one quantum late, and the plain LimitTimers of this file are not covered
+                    machine.HandleTimeDomainEvent<Action>(Expire, action, true);
+                    return;
+                }
+                Expire(action);
             };
             return timer;
         }
 
+        // Machines share one time source, and the CPU thread of each machine advances the clocks of all
+        private bool OnOtherMachine => !machine.SystemBus.TryGetCurrentCPU(out _)
+            && EmulationManager.Instance.CurrentEmulation.Machines.Any(
+                x => x != machine && x.SystemBus.TryGetCurrentCPU(out _));
+
+        private void Expire(Action action)
+        {
+            cpuTime = 0; // the time of the event counts
+            action();
+        }
+
         public void Start(LimitTimer timer, ulong ticks)
         {
+            var now = time.Value; // read once, another CPU thread may advance it
             timer.Reset();
-            timer.Limit = Math.Max(ticks + Now - time.Value, 1);
+            timer.Limit = Math.Max(ticks + Math.Max(now, cpuTime) - now, 1);
             timer.Enabled = true;
         }
 
@@ -1207,7 +1225,7 @@ namespace Antmicro.Renode.Peripherals.SPI
             if(gpio.IsConnected(dataPad, outPad))
             {
                 answer = onWire;
-                if(selected.Count != 0)
+                if(selected.Any(x => !x.ListenOnly))
                 {
                     this.Log(LogLevel.Error, "MISO is wired to MOSI and driven by a device");
                 }
@@ -1219,7 +1237,8 @@ namespace Antmicro.Renode.Peripherals.SPI
             var rate = (uint)(Apollo3_Clock.TicksPerSecond / Divider);
             foreach(var device in selected)
             {
-                answer &= device.Exchange(onWire, rate, regs[MSPICFG] & 3, lsbFirst);
+                var reply = device.Exchange(onWire, rate, regs[MSPICFG] & 3, lsbFirst);
+                answer &= device.ListenOnly ? (byte)0xFF : reply;
             }
             return lsbFirst ? Reverse(answer) : answer;
         }
@@ -1809,6 +1828,14 @@ namespace Antmicro.Renode.Peripherals.SPI
         public bool LsbFirst { get; private set; }
         // 0: no limit
         public uint ClockLimitHz { get; set; }
+        // Records, but does not drive MISO
+        public bool ListenOnly { get; set; }
+
+        // For the model of a real chip: called on each change of chip select, returns the answer to the first byte
+        protected virtual byte ChipSelect(bool selected) => 0xA5;
+
+        // For the model of a real chip: returns the answer to the byte after this one
+        protected virtual byte NextAnswer(byte value) => value;
 
         private void PadsChanged()
         {
@@ -1839,11 +1866,12 @@ namespace Antmicro.Renode.Peripherals.SPI
             Selected = selected;
             edges = gpio.InReset ? 0 : edges;
             CheckEdges();
+            var first = ChipSelect(selected);
             if(selected)
             {
                 Selections++;
                 received.Append(' ');
-                answer = 0xA5;
+                answer = first;
             }
         }
 
@@ -1872,7 +1900,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         private void Receive(byte value)
         {
             received.Append(value.ToString("X2"));
-            answer = value;
+            answer = NextAnswer(value);
         }
 
         private Line lastClock;

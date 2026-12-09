@@ -111,16 +111,18 @@ iom5: SPI.Apollo3_IOM @ sysbus 0x50009000
     index: 5
     IRQ -> nvic@11
 
-// In the place of the radio and of a WisBlock module
-spidevice1: SPI.Apollo3_SPIDevice @ gpio
+// SX1262 of the module, from sx1262.cs. DIO1 15, BUSY 16, NRESET 17, antenna switch power 18.
+radio: Wireless.SX1262 @ gpio
     gpio: gpio
     iom: iom1
     chipSelect: 11
 
+// In the place of a WisBlock module
 spidevice0: SPI.Apollo3_SPIDevice @ gpio
     gpio: gpio
     iom: iom0
     chipSelect: 1
+    ListenOnly: true
 
 i2cbus: I2C.Apollo3_I2CBus @ gpio
     gpio: gpio
