@@ -10,25 +10,63 @@ nvic: IRQControllers.NVIC @ sysbus 0xE000E000
     systickFrequency: 48000000
     IRQ -> cpu@0
 
+// Bootloader and firmware
 flash: Memory.MappedMemory @ sysbus 0x00000000
-    size: 0x100000
+    size: 0xE0000
+
+// File system. "rom" is the link to the stubs in the boot ROM, the real chip has nothing there.
+fs: MTD.Apollo3_Flash @ {
+        sysbus 0xE0000;
+        sysbus new Bus.BusMultiRegistration { address: 0x08001000; size: 0x100; region: "rom" };
+        sysbus new Bus.BusMultiRegistration { address: 0x40014000; size: 0x1000; region: "wake" }
+    }
+    start: 0xE0000
+    size: 0x18000
+
+// RAK's data
+flashend: Memory.MappedMemory @ sysbus 0xF8000
+    size: 0x8000
+
+// Trims of the factory and customer settings, not programmed
+info: Memory.ArrayMemory @ sysbus 0x50020000
+    size: 0x4000
+    initialValue: 0xFF
 
 sram: Memory.MappedMemory @ sysbus 0x10000000
     size: 0x60000
 
-// Only the functions that the HAL calls. The entry of the page erase function is an undefined instruction.
+// Only the functions that the HAL calls. Everything else is an undefined instruction.
 bootrom: Memory.MappedMemory @ sysbus 0x08000000
     size: 0x1000
     init:
-        WriteWord 0x50 0xDE00
+        FillWithConstantByte 0xDE
+        WriteWord 0x50 0xE05E  // page_erase: b 0x110
+        WriteWord 0x54 0xE065  // program_main: b 0x122
         WriteWord 0x74 0x6800  // read_word: ldr r0, [r0]
         WriteWord 0x76 0x4770  // bx lr
-        WriteWord 0x78 0xDE00
         WriteWord 0x9C 0xE030  // delay: b 0x100
         WriteWord 0x100 0xBF00 // nop, for 3 cycles per turn
         WriteWord 0x102 0x3801 // subs r0, #1
         WriteWord 0x104 0xD1FC // bne 0x100
         WriteWord 0x106 0x4770 // bx lr
+        WriteDoubleWord 0x110 0xC034F8DF // ldr.w r12, [0x148]
+        WriteDoubleWord 0x114 0x000FE88C // stmia.w r12, {r0-r3}
+        WriteDoubleWord 0x118 0x8010F3EF // mrs r0, primask
+        WriteDoubleWord 0x11C 0x0010F8CC // str.w r0, [r12, #0x10], starts an erase
+        WriteWord 0x120 0xE007           // b 0x132
+        WriteDoubleWord 0x122 0xC024F8DF // ldr.w r12, [0x148]
+        WriteDoubleWord 0x126 0x000FE88C // stmia.w r12, {r0-r3}
+        WriteDoubleWord 0x12A 0x8010F3EF // mrs r0, primask
+        WriteDoubleWord 0x12E 0x0014F8CC // str.w r0, [r12, #0x14], starts a program
+        WriteWord 0x132 0x2118           // movs r1, #24
+        WriteWord 0x134 0x3901           // subs r1, #1
+        WriteWord 0x136 0xD1FD           // bne 0x134
+        WriteDoubleWord 0x138 0x0018F8DC // ldr.w r0, [r12, #0x18], busy
+        WriteWord 0x13C 0x2800           // cmp r0, #0
+        WriteWord 0x13E 0xD1F8           // bne 0x132
+        WriteDoubleWord 0x140 0x001CF8DC // ldr.w r0, [r12, #0x1C], the result
+        WriteWord 0x144 0x4770           // bx lr
+        WriteDoubleWord 0x148 0x08001000
 
 stimer: Timers.Apollo3_STimer @ sysbus 0x40008000
     [0-7] -> nvic@[23-30]
@@ -106,6 +144,10 @@ uart1: UART.Apollo3_UART @ sysbus 0x4001D000
     IRQ -> nvic@16
 
 pwrctrl: Miscellaneous.Apollo3_Power @ sysbus 0x40021000
+
+adc: Analog.Apollo3_ADC @ sysbus 0x50010000
+    power: pwrctrl
+    IRQ -> nvic@18
 
 rstgen: Memory.ArrayMemory @ sysbus 0x40000000
     size: 0x1000

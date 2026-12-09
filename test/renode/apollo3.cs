@@ -2,11 +2,13 @@
 // Apollo3 peripherals for Renode, written from the datasheet and the register descriptions.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Core.Structure;
 using Antmicro.Renode.Logging;
+using Antmicro.Renode.Peripherals;
 using Antmicro.Renode.Peripherals.Bus;
 using Antmicro.Renode.Peripherals.CPU;
 using Antmicro.Renode.Peripherals.GPIOPort;
@@ -479,7 +481,9 @@ namespace Antmicro.Renode.Peripherals.UART
             }
         }
 
-        private bool Powered => (machine.SystemBus.ReadDoubleWord(0x40021008) >> powerBit & 1) != 0;
+        // Enabled, and the domain of both UARTs is up
+        private bool Powered => (machine.SystemBus.ReadDoubleWord(0x40021008) >> powerBit & 1) != 0
+            && (machine.SystemBus.ReadDoubleWord(0x40021018) & 4) != 0;
         private ulong ClockHz => (cr & 8) == 0 ? 0 : Clocks[(cr >> 4) & 7];
 
         private byte shift;
@@ -1015,6 +1019,8 @@ namespace Antmicro.Renode.Peripherals.SPI
         // The last received word is not in the FIFO before CMDACT is cleared. The datasheet allows it, but the blocking
         // read of the HAL fails then.
         public bool LateFifo { get; set; } = true;
+        // It comes this long after CMDACT is cleared. Not known from the chip, only to test that a driver checks the FIFO.
+        public uint FifoLagMicros { get; set; }
         // Turns off the random register contents after power-up
         public bool CleanPowerUp { get; set; }
         // ERR009: each command sets THR
@@ -1400,6 +1406,9 @@ namespace Antmicro.Renode.Peripherals.SPI
             if(ending && clock.Now >= settledAt)
             {
                 ending = active = false;
+            }
+            if(!active && clock.Now >= settledAt + FifoLagMicros * Apollo3_Clock.TicksPerMicro)
+            {
                 FinishReceive();
             }
         }
@@ -2017,6 +2026,18 @@ namespace Antmicro.Renode.Peripherals.I2C
             }
         }
 
+        // A device was cut off while it sends this byte and shows the first bit. It goes on with each clock, until a START.
+        public uint SendingByte
+        {
+            get => sendingBits == 0 ? 0 : sendingByte;
+            set
+            {
+                sendingByte = value;
+                sendingBits = 8;
+                Quietly(DriveLines);
+            }
+        }
+
         // SCL is low from now on for this time. -1: forever, 0: releases it
         public int HoldSclMicros
         {
@@ -2107,9 +2128,10 @@ namespace Antmicro.Renode.Peripherals.I2C
             {
                 this.Log(LogLevel.Error, "SCL pulled low by switching the function of a pad");
             }
-            if(stuck > 0)
+            if(stuck > 0 || sendingBits > 0)
             {
-                stuck--;
+                stuck -= stuck > 0 ? 1 : 0;
+                sendingBits -= sendingBits > 0 ? 1 : 0;
                 DriveLines();
             }
             if(isBit)
@@ -2149,7 +2171,7 @@ namespace Antmicro.Renode.Peripherals.I2C
                     this.Log(LogLevel.Error, "{0} after {1} bits of a byte", name, bits);
                 }
             }
-            bits = 0;
+            bits = sendingBits = 0;
             pullSda = false;
             if(high)
             {
@@ -2248,7 +2270,8 @@ namespace Antmicro.Renode.Peripherals.I2C
 
         private void DriveLines()
         {
-            gpio.DriveOutside(sdaPad, pullSda || stuck != 0 ? Line.Low : Line.None);
+            var zero = sendingBits > 0 && (sendingByte >> (sendingBits - 1) & 1) == 0;
+            gpio.DriveOutside(sdaPad, pullSda || stuck != 0 || zero ? Line.Low : Line.None);
             gpio.DriveOutside(sclPad, stretching || holdScl != 0 ? Line.Low : Line.None);
         }
 
@@ -2276,7 +2299,8 @@ namespace Antmicro.Renode.Peripherals.I2C
         private Phase phase;
         private bool sda, scl, sampled, isBit, clocked, clockRose, quiet, disturbed, wasStrong;
         private bool pullUps, pullSda, stretching;
-        private int bits, stuck, holdScl;
+        private int bits, stuck, holdScl, sendingBits;
+        private uint sendingByte;
         private byte shift, sending;
         private ulong now, highSince, lowSince, roseAt, period;
         private Apollo3_I2CDevice target;
@@ -2326,11 +2350,15 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             case 0x14: return regs[0x10 / 4] & 0x7FFF;
             case 0x18:
                 clock.Sync();
-                var status = 0u;
+                var status = 3u; // the core
                 for(var i = 0; i < 14; i++)
                 {
                     // An off sequence that is still running reads as on
                     var domain = Domain[i];
+                    if((NeverPowersUp >> domain & 1) != 0)
+                    {
+                        continue;
+                    }
                     if(clock.Now < offUntil[domain] || (IsDomainEnabled(i) && clock.Now >= onAt[domain]))
                     {
                         status |= 1u << domain;
@@ -2375,7 +2403,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public bool IsOn(int bit)
         {
             clock.Sync();
-            return IsEnabled(bit) && clock.Now >= onAt[Domain[bit]];
+            return IsEnabled(bit) && clock.Now >= onAt[Domain[bit]] && (NeverPowersUp >> Domain[bit] & 1) == 0;
         }
 
         public event Action DevicesChanged;
@@ -2385,6 +2413,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         // Time to turn a domain on or off. The HAL waits for 10 or 20 us.
         public uint LagMicros { get; set; } = 5;
+        // Domains that stay off, as bits of DEVPWRSTATUS. 0x20 is the ADC.
+        public uint NeverPowersUp { get; set; }
 
         private ulong Lag => LagMicros * Apollo3_Clock.TicksPerMicro;
 
@@ -2394,5 +2424,741 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly Apollo3_Clock clock;
         // DEVPWREN bit to DEVPWRSTATUS bit, from the table in am_hal_pwrctrl_internal.h
         private static readonly int[] Domain = { 2, 3, 3, 3, 4, 4, 4, 2, 2, 5, 2, 6, 7, 8 };
+    }
+
+    internal static class Apollo3_Helpers
+    {
+        // For an ascending one-shot timer
+        public static void Start(this LimitTimer timer, ulong frequency, ulong ticks)
+        {
+            timer.Reset();
+            timer.Frequency = frequency;
+            timer.Limit = ticks;
+            timer.Enabled = true;
+        }
+
+        public static void Sync(this IMachine machine)
+        {
+            if(machine.SystemBus.TryGetCurrentCPU(out var cpu))
+            {
+                cpu.SyncTime();
+            }
+        }
+    }
+}
+
+namespace Antmicro.Renode.Peripherals.Analog
+{
+    // Software trigger and single scans. Repeat mode, DMA, window comparator and differential inputs log an error.
+    public class Apollo3_ADC : IDoubleWordPeripheral, IKnownSize
+    {
+        public Apollo3_ADC(IMachine machine, Apollo3_Power power)
+        {
+            this.machine = machine;
+            IRQ = new GPIO();
+            scan = new LimitTimer(machine.ClockSource, 48000000, this, "scan", limit: 1,
+                direction: Direction.Ascending, workMode: WorkMode.OneShot, eventEnabled: true);
+            scan.LimitReached += SlotDone;
+            var enabled = false;
+            power.DevicesChanged += () =>
+            {
+                if(power.IsEnabled(9) == enabled)
+                {
+                    return;
+                }
+                enabled = !enabled;
+                if((cfg & Enable) != 0 && !power.InReset)
+                {
+                    this.Log(LogLevel.Error, "Power turned off while ADCEN is 1");
+                }
+                Reset();
+            };
+            Seed = 1;
+            Reset();
+        }
+
+        public void Reset()
+        {
+            cfg = enable = status = 0;
+            Array.Clear(regs, 0, regs.Length);
+            Stop();
+            Update();
+        }
+
+        public uint ReadDoubleWord(long offset)
+        {
+            if(!Check(offset))
+            {
+                return 0;
+            }
+            switch(offset)
+            {
+            case 0x00: return cfg;
+            case 0x04: return (cfg & (Enable | LowPower)) == (Enable | LowPower) && !cold && !scan.Enabled ? 1u : 0u;
+            case 0x08: return 0;
+            case 0x38: return Head;
+            case 0x3C:
+                if(fifo.Count == 0)
+                {
+                    this.Log(LogLevel.Error, "Read from the empty FIFO");
+                    return 0;
+                }
+                var value = Head;
+                if((cfg & 0x1000) != 0)
+                {
+                    fifo.Dequeue();
+                }
+                return value;
+            case 0x200: return enable;
+            case 0x204: return status;
+            default:
+                if(!IsStorage(offset))
+                {
+                    this.Log(LogLevel.Error, "Read of unknown register 0x{0:X}", offset);
+                    return 0;
+                }
+                return regs[offset / 4];
+            }
+        }
+
+        public void WriteDoubleWord(long offset, uint value)
+        {
+            if(!Check(offset))
+            {
+                return;
+            }
+            switch(offset)
+            {
+            case 0x00: WriteConfig(value); return;
+            case 0x08: Trigger(value); return;
+            case 0x38: // pops, whatever the value
+                if(fifo.Count > 0)
+                {
+                    fifo.Dequeue();
+                }
+                return;
+            case 0x200: enable = value; Update(); return;
+            case 0x208: status &= ~value; Update(); return;
+            case 0x20C: status |= value; Update(); return;
+            }
+            if(!IsStorage(offset))
+            {
+                this.Log(LogLevel.Error, "Write to unknown register 0x{0:X}", offset);
+                return;
+            }
+            if(offset < 0x38 && (cfg & Enable) != 0)
+            {
+                this.Log(LogLevel.Error, "Register 0x{0:X} written while ADCEN is 1", offset);
+                return;
+            }
+            if(offset <= 0x28 && (value & ~0x07030F03u) != 0)
+            {
+                this.Log(LogLevel.Error, "Reserved bits set in slot {0}: 0x{1:X}", offset / 4 - 3, value);
+            }
+            if(offset == 0x280 && (value & 1) != 0)
+            {
+                this.Log(LogLevel.Error, "DMA is not part of this model");
+            }
+            regs[offset / 4] = value;
+        }
+
+        public long Size => 0x400;
+        public GPIO IRQ { get; }
+
+        // Volts at the pads of the single ended inputs: 16, 29, 11, 31, 32, 33, 34, 35, 13, 12
+        public double SE0 { get => volts[0]; set => volts[0] = value; }
+        public double SE1 { get => volts[1]; set => volts[1] = value; }
+        public double SE2 { get => volts[2]; set => volts[2] = value; }
+        public double SE3 { get => volts[3]; set => volts[3] = value; }
+        public double SE4 { get => volts[4]; set => volts[4] = value; }
+        public double SE5 { get => volts[5]; set => volts[5] = value; }
+        public double SE6 { get => volts[6]; set => volts[6] = value; }
+        public double SE7 { get => volts[7]; set => volts[7] = value; }
+        public double SE8 { get => volts[8]; set => volts[8] = value; }
+        public double SE9 { get => volts[9]; set => volts[9] = value; }
+        // Volts of the temperature sensor, 3.38 mV per K. The default is 299.5 K with the default trims of the HAL.
+        public double Temp { get; set; } = 1.023809;
+        // Supply. The battery channel measures a third of it.
+        public double Vddh { get; set; } = 3.3;
+        // Volts at the pin ADCVREF. The module has no reference there.
+        public double ExternalReference { get; set; }
+
+        // Noise in LSB of 14 bits, 0 turns it off. The default is the typical 63.4 dB with buck converter and 1.5 V.
+        public double Sigma { get; set; } = 3.9;
+        public int Seed { get => seed; set { seed = value; random = new Random(value); } }
+        // Part of the voltage that reaches the sampling capacitor from a source with high impedance
+        public double ChargeSharing { get; set; } = 1;
+        // Start of the internal reference in microseconds. With the calibration it makes 652 us at 48 MHz.
+        public uint ReferenceTime { get; set; } = 518;
+
+        private void WriteConfig(uint value)
+        {
+            var changed = (cfg ^ value) & ~Enable;
+            var wasEnabled = (cfg & Enable) != 0;
+            if(changed != 0 && wasEnabled)
+            {
+                this.Log(LogLevel.Error, "CFG changed from 0x{0:X} to 0x{1:X} while ADCEN is 1", cfg, value);
+            }
+            if((value & ~0x030F131Du) != 0)
+            {
+                this.Log(LogLevel.Error, "Reserved bits set in CFG: 0x{0:X}", value);
+            }
+            cfg = value;
+            if((value & Enable) == 0)
+            {
+                Stop();
+            }
+            else if(!wasEnabled)
+            {
+                if(changed != 0)
+                {
+                    this.Log(LogLevel.Error, "ADCEN set together with other bits of CFG, they must be there before");
+                }
+                CheckConfig();
+            }
+        }
+
+        private void CheckConfig()
+        {
+            if(ClockHz == 0)
+            {
+                this.Log(LogLevel.Error, "Enabled without a clock, CLKSEL is {0}", cfg >> 24 & 3);
+            }
+            if((cfg & (LowPower | 0x10)) == 0)
+            {
+                this.Log(LogLevel.Error, "CKMODE is 0, it must be 1 while the ADC is configured for LPMODE 0");
+            }
+            if((cfg & 4) != 0)
+            {
+                this.Log(LogLevel.Error, "Repeat mode is not part of this model");
+            }
+            if((cfg & 0x200) != 0 && ExternalReference == 0)
+            {
+                this.Log(LogLevel.Error, "External reference selected, but there is none");
+            }
+            for(var i = NextSlot(0); i < 8; i = NextSlot(i + 1))
+            {
+                if((Slot(i) & 2) != 0)
+                {
+                    this.Log(LogLevel.Error, "The window comparator is not part of this model");
+                }
+                var channel = Channel(i);
+                if(channel == 10 || channel == 11 || channel == 15)
+                {
+                    this.Log(LogLevel.Error, "Channel {0} in slot {1} is not part of this model", channel, i);
+                }
+            }
+        }
+
+        private void Trigger(uint value)
+        {
+            if(value != 0x37)
+            {
+                this.Log(LogLevel.Error, "0x{0:X} written to SWT, only 0x37 is a trigger", value);
+                return;
+            }
+            if((cfg & Enable) == 0)
+            {
+                this.Log(LogLevel.Error, "Trigger while ADCEN is 0");
+                return;
+            }
+            if(scan.Enabled)
+            {
+                this.Log(LogLevel.Error, "Trigger lost, the last scan still runs");
+                return;
+            }
+            current = NextSlot(0);
+            if(current == 8)
+            {
+                this.Log(LogLevel.Error, "Trigger without an enabled slot");
+                return;
+            }
+            if(ClockHz == 0)
+            {
+                return; // never converts
+            }
+            var external = (cfg & 0x200) != 0;
+            var microseconds = cold ? (external ? 3.4 : ReferenceTime)
+                : (cfg & LowPower) != 0 ? (external ? 1.52 : 65.6) : 0;
+            StartSlot((ulong)(microseconds * ClockHz / 1000000) + (cold ? CalibrationCycles : 0));
+            cold = false;
+        }
+
+        private void StartSlot(ulong delay)
+        {
+            scan.Start(ClockHz, delay + ScanCycles[Precision(current)]);
+        }
+
+        private void SlotDone()
+        {
+            Accumulate();
+            current = NextSlot(current + 1);
+            if(current < 8)
+            {
+                StartSlot(0);
+            }
+            else
+            {
+                Raise(2);
+            }
+        }
+
+        // One measurement. The result is complete after 2 to the power of ADSEL, so after as many triggers.
+        private void Accumulate()
+        {
+            var average = (int)(Slot(current) >> 24 & 7);
+            sum[current] += Measure(Channel(current)) >> Precision(current) * 2;
+            if(++samples[current] < 1 << average)
+            {
+                return;
+            }
+            var result = (sum[current] << 6) >> average;
+            sum[current] = 0;
+            samples[current] = 0;
+            if(fifo.Count == Depth)
+            {
+                this.Log(LogLevel.Error, "Result of slot {0} lost, the FIFO is full", current);
+                return;
+            }
+            fifo.Enqueue(result | (uint)current << 28);
+            Raise(1u | (fifo.Count == Depth * 3 / 4 ? 4u : 0) | (fifo.Count == Depth ? 8u : 0));
+        }
+
+        private uint Measure(uint channel)
+        {
+            var reference = (cfg & 0x200) != 0 ? ExternalReference : (cfg & 0x100) != 0 ? 1.5 : 2.0;
+            var input = channel < 10 ? ReadPad(channel) : channel == 12 ? Temp : channel == 13 ? Vddh / 3 : 0;
+            var gauss = Math.Sqrt(-2 * Math.Log(1 - random.NextDouble())) * Math.Cos(2 * Math.PI * random.NextDouble());
+            return (uint)Math.Max(0, Math.Min(16383, Math.Floor(input / reference * 16384 + gauss * Sigma)));
+        }
+
+        private double ReadPad(uint channel)
+        {
+            var pad = Pads[channel];
+            var config = machine.SystemBus.ReadDoubleWord(0x40010000 + pad / 4 * 4) >> (int)(pad % 4 * 8);
+            if((config & 0x38) != 0)
+            {
+                this.Log(LogLevel.Error, "Channel {0} measured, but pad {1} has function {2} and not 0", channel, pad,
+                    config >> 3 & 7);
+                return 0;
+            }
+            if((config & 1) != 0)
+            {
+                this.Log(LogLevel.Error, "Channel {0} measured with the pull-up of pad {1} on", channel, pad);
+            }
+            return volts[channel] * ChargeSharing;
+        }
+
+        // What ADCEN = 0 does. The interrupt status stays.
+        private void Stop()
+        {
+            scan.Reset();
+            fifo.Clear();
+            Array.Clear(sum, 0, sum.Length);
+            Array.Clear(samples, 0, samples.Length);
+            cold = true;
+        }
+
+        private int NextSlot(int i)
+        {
+            while(i < 8 && (Slot(i) & 1) == 0)
+            {
+                i++;
+            }
+            return i;
+        }
+
+        private void Raise(uint bits)
+        {
+            status |= bits;
+            Update();
+        }
+
+        private void Update()
+        {
+            IRQ.Set((status & enable) != 0);
+        }
+
+        private bool Check(long offset)
+        {
+            machine.Sync();
+            // Not before DEVPWRSTATUS says so, and not after DEVPWREN is cleared
+            if((machine.SystemBus.ReadDoubleWord(0x40021018) >> PowerDomain & 1) != 0
+                && (machine.SystemBus.ReadDoubleWord(0x40021008) >> 9 & 1) != 0)
+            {
+                return true;
+            }
+            this.Log(LogLevel.Error, "Access to register 0x{0:X} without power", offset);
+            return false;
+        }
+
+        // Slots, window limits and DMA
+        private static bool IsStorage(long offset) => (offset >= 0x0C && offset < 0x38) || offset == 0x240
+            || offset == 0x244 || offset == 0x280 || offset == 0x288 || offset == 0x28C || offset == 0x290;
+
+        private uint Head => fifo.Count == 0 ? 0 : fifo.Peek() | (uint)fifo.Count << 20;
+        private uint Slot(int i) => regs[3 + i];
+        private uint Channel(int i) => Slot(i) >> 8 & 0xF;
+        private int Precision(int i) => (int)(Slot(i) >> 16 & 3);
+
+        // CLKSEL 1 is the HFRC, 2 is half of it. CORESEL in CLKGEN divides both.
+        private ulong ClockHz
+        {
+            get
+            {
+                var select = cfg >> 24 & 3;
+                return select == 1 || select == 2
+                    ? 48000000 / select / ((machine.SystemBus.ReadDoubleWord(0x40004018) & 1) + 1) : 0;
+            }
+        }
+
+        private uint cfg, enable, status;
+        private bool cold;
+        private int current, seed;
+        private Random random;
+        private readonly uint[] regs = new uint[0x100];
+        private readonly uint[] sum = new uint[8];
+        private readonly int[] samples = new int[8];
+        private readonly double[] volts = new double[10];
+        private readonly Queue<uint> fifo = new Queue<uint>();
+        private readonly LimitTimer scan;
+        private readonly IMachine machine;
+
+        private const int Depth = 16, PowerDomain = 5;
+        private const uint Enable = 1, LowPower = 8, CalibrationCycles = 6415;
+        // From the start of the scan to its end, for 14, 12, 10 and 8 bits
+        private static readonly uint[] ScanCycles = { 40, 28, 22, 18 };
+        private static readonly uint[] Pads = { 16, 29, 11, 31, 32, 33, 34, 35, 13, 12 };
+    }
+}
+
+namespace Antmicro.Renode.Peripherals.MTD
+{
+    // The part of the flash for the file system, and the functions of the boot ROM that erase and program it. The stubs
+    // in the ROM (see apollo3.repl) store their arguments in the region "rom" and wait there. It is not on the chip.
+    [AllowedTranslations(AllowedTranslation.ByteToDoubleWord | AllowedTranslation.WordToDoubleWord)]
+    public class Apollo3_Flash : IDoubleWordPeripheral, IKnownSize
+    {
+        public Apollo3_Flash(IMachine machine, uint start, uint size)
+        {
+            this.machine = machine;
+            this.start = start;
+            data = Enumerable.Repeat(Erased, (int)size / 4).ToArray();
+            programmed = new bool[size / 4];
+            linePrograms = new uint[size / LineSize];
+            erases = new uint[size / PageSize];
+            timer = new LimitTimer(machine.ClockSource, 1000000, this, "operation", limit: 1,
+                direction: Direction.Ascending, workMode: WorkMode.OneShot, eventEnabled: true);
+            timer.LimitReached += Step;
+            Seed = 1;
+        }
+
+        // The contents stay, but an operation that a reset cuts off leaves its page or word in a torn state
+        public void Reset()
+        {
+            timer.Reset();
+            if(busy && inside)
+            {
+                Tear();
+            }
+            if(powerLost)
+            {
+                var noise = new byte[0x60000];
+                random.NextBytes(noise);
+                machine.SystemBus.WriteBytes(noise, Sram);
+            }
+            busy = powerLost = false;
+            awakeUntil = 0;
+        }
+
+        public uint ReadDoubleWord(long offset)
+        {
+            if((busy || !Powered) && machine.SystemBus.TryGetCurrentCPU(out _))
+            {
+                this.Log(LogLevel.Error, "Read of 0x{0:X} while the flash is {1}", start + offset,
+                    busy ? "busy" : "off");
+            }
+            return data[offset / 4];
+        }
+
+        public void WriteDoubleWord(long offset, uint value)
+        {
+            if(machine.SystemBus.TryGetCurrentCPU(out _))
+            {
+                this.Log(LogLevel.Error, "Write to 0x{0:X}, only the boot ROM can change the flash", start + offset);
+                return;
+            }
+            data[offset / 4] = value;
+            programmed[offset / 4] = value != Erased;
+        }
+
+        [ConnectionRegion("rom")]
+        public uint ReadResult(long offset)
+        {
+            machine.Sync();
+            return offset == 0x18 ? (busy ? 1u : 0u) : result;
+        }
+
+        [ConnectionRegion("rom")]
+        public void WriteArgument(long offset, uint value)
+        {
+            machine.Sync();
+            switch(offset)
+            {
+            case 0x10: Start(true, value); break;
+            case 0x14: Start(false, value); break;
+            default: args[offset / 4] = value; break;
+            }
+        }
+
+        // The HAL writes 0xC3 to 0x40014014 before it calls the ROM. Not in the datasheet.
+        [ConnectionRegion("wake")]
+        public uint ReadWake(long offset)
+        {
+            this.Log(LogLevel.Error, "Read of unknown register 0x{0:X}", 0x40014000 + offset);
+            return 0;
+        }
+
+        [ConnectionRegion("wake")]
+        public void WriteWake(long offset, uint value)
+        {
+            if(offset != 0x14 || value != 0xC3)
+            {
+                this.Log(LogLevel.Error, "0x{0:X} written to unknown register 0x{1:X}", value, 0x40014000 + offset);
+                return;
+            }
+            machine.Sync();
+            awakeUntil = Now + AwakeTime;
+        }
+
+        // Pages are counted from the start of the area, like the blocks of the file system
+        public uint Erases(int page) => erases[page];
+
+        // Stands for the data of an earlier firmware
+        public void FillWithNoise()
+        {
+            var noise = new byte[data.Length * 4];
+            random.NextBytes(noise);
+            SetContents(noise);
+        }
+
+        public void Save(string path)
+        {
+            var bytes = new byte[data.Length * 4];
+            Buffer.BlockCopy(data, 0, bytes, 0, bytes.Length);
+            File.WriteAllBytes(path, bytes);
+        }
+
+        public void Load(string path) => SetContents(File.ReadAllBytes(path));
+
+        public long Size => data.Length * 4;
+
+        // Calls of the ROM that started, with the next two as their parts
+        public uint Operations { get; private set; }
+        public uint EraseOperations { get; private set; }
+        public uint ProgramOperations { get; private set; }
+        public uint WordsProgrammed { get; private set; }
+        public uint PowerLosses { get; private set; }
+
+        // In microseconds. The datasheet has 15 ms typical and 20 ms maximum for a page, and nothing for a word.
+        public uint EraseTime { get; set; } = 20000;
+        public uint ProgramTime { get; set; } = 16;
+
+        // The n-th word or page from now is left half done, the RAM is lost and the machine resets. 0 is off.
+        public uint FailAfter { get; set; }
+        // Erase and program of this page end with the timeout codes of the ROM. -1 is off.
+        public int BadPage { get; set; } = -1;
+        public int Seed { get => seed; set { seed = value; random = new Random(value); } }
+
+        private void Start(bool erase, uint primask)
+        {
+            erasing = erase;
+            done = 0;
+            if((primask & 1) == 0)
+            {
+                this.Log(LogLevel.Error, "Flash operation with interrupts on, their handlers are in the flash");
+            }
+            if(!Powered)
+            {
+                this.Log(LogLevel.Error, "Flash operation while the flash is off");
+            }
+            if(Now > awakeUntil)
+            {
+                this.Log(LogLevel.Error, "Flash operation without the wake-up that the HAL does first");
+            }
+            address = erase ? args[1] << 19 | args[2] << 13 : args[2];
+            result = erase ? CheckErase() : CheckProgram();
+            if(result != 0)
+            {
+                this.Log(LogLevel.Error, "{0} rejected with code {1}, arguments 0x{2:X}, 0x{3:X}, 0x{4:X}, 0x{5:X}",
+                    erase ? "Erase" : "Program", result, args[0], args[1], args[2], args[3]);
+                return;
+            }
+            var length = erase ? PageSize : args[3] * 4;
+            inside = address >= start && address + length <= start + Size;
+            if(!inside)
+            {
+                // Takes its time but changes nothing, so that the firmware lives on to print something
+                this.Log(LogLevel.Error, "{0} of 0x{1:X} to 0x{2:X}, outside of the file system: {3}",
+                    erase ? "Erase" : "Program", address, address + length - 1,
+                    address < start ? "firmware or bootloader" : "RAK's data");
+            }
+            else if(erase)
+            {
+                erases[Page]++;
+            }
+            else
+            {
+                CountPrograms();
+            }
+            Operations++;
+            EraseOperations += erase ? 1u : 0;
+            ProgramOperations += erase ? 0 : 1u;
+            busy = true;
+            timer.Start(1000000, erase ? EraseTime : ProgramTime);
+        }
+
+        private uint CheckErase() => args[0] != Key ? 1u : args[1] > 1 ? 2u : args[2] > 63 ? 3u : 0;
+
+        private uint CheckProgram()
+        {
+            ulong source = args[1], words = args[3];
+            if(args[0] != Key)
+            {
+                return 1;
+            }
+            if(address % 4 != 0 || address >= FlashSize)
+            {
+                return 2;
+            }
+            if(words == 0 || address + words * 4 > FlashSize)
+            {
+                return 3;
+            }
+            // The ROM cannot read the last word of the RAM
+            return source % 4 != 0 || source < Sram || source + words * 4 > Sram + 0x60000 - 4 ? 4u : 0;
+        }
+
+        // Limits between two erases: the HAL allows to clear a bit once, the datasheet 160 words per line of 512 bytes.
+        // A complete line in one call counts as 60.
+        private void CountPrograms()
+        {
+            var first = (address - start) / 4;
+            var end = first + args[3];
+            for(var i = first; i < end; i++)
+            {
+                if(programmed[i])
+                {
+                    this.Log(LogLevel.Error, "Word at 0x{0:X} programmed again without an erase", start + i * 4);
+                    break;
+                }
+            }
+            for(var line = first / LineWords; line * LineWords < end; line++)
+            {
+                var words = Math.Min(end, (line + 1) * LineWords) - Math.Max(first, line * LineWords);
+                linePrograms[line] += words == LineWords ? 60 : words;
+                if(linePrograms[line] > 160)
+                {
+                    this.Log(LogLevel.Error, "{0} programs in the line at 0x{1:X} since its erase", linePrograms[line],
+                        start + line * LineSize);
+                }
+            }
+        }
+
+        // The end of an erase or of one word
+        private void Step()
+        {
+            if(FailAfter != 0 && --FailAfter == 0)
+            {
+                this.Log(LogLevel.Warning, "Power loss at 0x{0:X}", address + done * 4);
+                PowerLosses++;
+                powerLost = true;
+                machine.RequestReset(); // busy until then, and Reset() does the rest
+                return;
+            }
+            if(inside && Page == BadPage)
+            {
+                result = erasing ? 4u : 6u;
+            }
+            else if(inside && erasing)
+            {
+                ForPage(i => Erased);
+            }
+            else if(inside)
+            {
+                data[Word] &= machine.SystemBus.ReadDoubleWord(args[1] + done * 4);
+                programmed[Word] = true;
+                WordsProgrammed++;
+            }
+            if(!erasing && result == 0 && ++done < args[3])
+            {
+                timer.Start(1000000, ProgramTime);
+                return;
+            }
+            busy = false;
+            awakeUntil = Now + AwakeTime;
+        }
+
+        private void Tear()
+        {
+            if(erasing)
+            {
+                var progress = random.NextDouble();
+                ForPage(i => data[i] | Enumerable.Range(0, 32).Where(b => random.NextDouble() < progress)
+                    .Aggregate(0u, (bits, b) => bits | 1u << b));
+                return;
+            }
+            data[Word] &= (uint)random.Next(1 << 16) << 16 | (uint)random.Next(1 << 16);
+            programmed[Word] = true;
+        }
+
+        private void ForPage(Func<uint, uint> value)
+        {
+            for(var i = (uint)Page * PageSize / 4; i < ((uint)Page + 1) * PageSize / 4; i++)
+            {
+                data[i] = value(i);
+                programmed[i] = data[i] != Erased;
+                linePrograms[i / LineWords] = 0;
+            }
+        }
+
+        private void SetContents(byte[] bytes)
+        {
+            if(bytes.Length != Size)
+            {
+                throw new ArgumentException("The contents must have " + Size + " bytes");
+            }
+            Buffer.BlockCopy(bytes, 0, data, 0, bytes.Length);
+            Array.Clear(linePrograms, 0, linePrograms.Length);
+            for(var i = 0; i < data.Length; i++)
+            {
+                programmed[i] = data[i] != Erased;
+                linePrograms[i / LineWords] += programmed[i] ? 1u : 0;
+            }
+        }
+
+        private uint Word => (address - start) / 4 + done;
+        private int Page => (int)(Word * 4 / PageSize);
+        // The upper half of the flash, in MEMPWRSTATUS
+        private bool Powered => (machine.SystemBus.ReadDoubleWord(0x40021014) & 0x4000) != 0;
+        private double Now => machine.ElapsedVirtualTime.TimeElapsed.TotalMicroseconds;
+
+        private bool busy, erasing, inside, powerLost;
+        private uint address, done, result;
+        private double awakeUntil;
+        private int seed;
+        private Random random;
+        private readonly uint start;
+        private readonly uint[] args = new uint[4];
+        private readonly uint[] data, linePrograms, erases;
+        private readonly bool[] programmed;
+        private readonly LimitTimer timer;
+        private readonly IMachine machine;
+
+        private const uint Erased = 0xFFFFFFFF, Key = 0x12344321;
+        private const uint PageSize = 8192, LineSize = 512, LineWords = LineSize / 4;
+        private const uint FlashSize = 0x100000, Sram = 0x10000000;
+        // Microseconds from the wake-up, or from the last operation, to the next operation. The HAL waits 10.
+        private const double AwakeTime = 100;
     }
 }
