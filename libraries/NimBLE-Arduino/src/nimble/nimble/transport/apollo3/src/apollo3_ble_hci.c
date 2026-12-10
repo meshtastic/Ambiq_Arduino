@@ -41,7 +41,7 @@
 #include "am_mcu_apollo.h"
 
 #define HCI_CMD_HDR_LEN 3
-#define MAX_PACKET 256 /* the largest ACL packet of the host is 4 + 251 bytes */
+#define MAX_PACKET 260 /* ACL 4 + 251 bytes, commands 3 + 255 */
 #define TX_POWER_0_DBM 0x8
 
 /* The four levels of the controller, from 3 dBm down */
@@ -50,6 +50,7 @@ static const struct {
     uint8_t code;
 } s_levels[] = {{3, 0xF}, {0, 0x8}, {-5, 0x5}, {-10, 0x4}};
 static int8_t s_dbm = 0;
+static volatile int s_power = -1; /* a level for the HCI task to set, or -1 */
 
 struct pkt {
     uint8_t type; /* AM_HAL_BLE_CMD or AM_HAL_BLE_ACL */
@@ -81,16 +82,42 @@ static int frame(uint8_t type, void *data)
     return type == HCI_H4_ACL ? ble_transport_to_hs_acl(data) : ble_transport_to_hs_evt(data);
 }
 
-static void receive(void)
+/* The address from the chip ID, with a vendor command. HCI Reset sets the controller's default again, which is the
+ * same on every chip, so this follows each reset of the host. Only the HCI task calls it. */
+static void set_address(void)
+{
+    am_hal_mcuctrl_device_t device;
+    am_hal_mcuctrl_info_get(AM_HAL_MCUCTRL_INFO_DEVICEID, &device);
+    uint8_t addr[6];
+    memcpy(addr, &device.ui32ChipID1, 4);
+    addr[4] = device.ui32ChipID0 >> 8; /* bits 8 to 23 hold the test time, so they differ between chips */
+    addr[5] = device.ui32ChipID0 >> 16;
+
+    uint32_t cmd[4];
+    am_hal_ble_vs_command_build(cmd, AM_HAL_BLE_SET_BD_ADDR_OPCODE, AM_HAL_BLE_SET_BD_ADDR_LENGTH, addr);
+    am_hal_ble_blocking_hci_write(s_ble, AM_HAL_BLE_RAW, cmd, AM_HAL_BLE_SET_BD_ADDR_LENGTH);
+    BLEIF->BLEDBG_b.IOCLKON = 1;
+    for (int i = 0; i < 500 && !BLEIF->BSTATUS_b.BLEIRQ; i++)
+        vTaskDelay(pdMS_TO_TICKS(1));
+    static uint32_t answer[MAX_PACKET / 4];
+    uint32_t len = 0;
+    am_hal_ble_blocking_hci_read(s_ble, answer, &len); /* command complete, not for the host */
+}
+
+static bool receive(void)
 {
     uint32_t len = 0;
     if (am_hal_ble_blocking_hci_read(s_ble, s_rx, &len) != AM_HAL_STATUS_SUCCESS || len == 0)
-        return;
+        return false;
     uint8_t *buf = (uint8_t *)s_rx;
     /* The controller answers Read Local Supported Features with zeros. Claim encryption, as mynewt-nimble does. */
     if (buf[4] == 0x03 && buf[5] == 0x10 && len == 15)
         buf[11] = 0x60;
+    /* Command Complete of HCI Reset: set the address before the host reads it */
+    if (buf[0] == 0x04 && buf[1] == 0x0E && buf[4] == 0x03 && buf[5] == 0x0C)
+        set_address();
     hci_h4_sm_rx(&s_h4, buf, len);
+    return true;
 }
 
 /* Sets WAKE for a write, unless the controller is busy or has something to say */
@@ -138,7 +165,8 @@ static void task(void *arg)
         struct pkt p;
         while (BLEIF->BSTATUS_b.BLEIRQ || xQueuePeek(s_queue, &p, 0)) {
             if (BLEIF->BSTATUS_b.BLEIRQ) {
-                receive();
+                if (!receive())
+                    vTaskDelay(1); /* ponytail: a HAL that stays busy after a timeout (am_hal_ble.c) keeps BLE dead until reset */
             } else if (send(&p)) {
                 xQueueReceive(s_queue, &p, 0);
                 release(&p);
@@ -146,27 +174,12 @@ static void task(void *arg)
                 vTaskDelay(1); /* the controller did not take it, try again */
             }
         }
+        /* Vendor commands wait for their own answer, so only this task may send them, and only while nothing else runs */
+        if (s_power >= 0 && !BLEIF->BSTATUS_b.BLEIRQ && !uxQueueMessagesWaiting(s_queue)) {
+            am_hal_ble_tx_power_set(s_ble, s_levels[s_power].code);
+            s_power = -1;
+        }
     }
-}
-
-/* Vendor command, while the BLE interrupt is still off */
-static void set_address(void)
-{
-    am_hal_mcuctrl_device_t device;
-    am_hal_mcuctrl_info_get(AM_HAL_MCUCTRL_INFO_DEVICEID, &device);
-    uint8_t addr[6];
-    memcpy(addr, &device.ui32ChipID1, 4);
-    addr[4] = device.ui32ChipID0 >> 8; /* bits 8 to 23 hold the test time, so they differ between chips */
-    addr[5] = device.ui32ChipID0 >> 16;
-
-    uint32_t cmd[4];
-    am_hal_ble_vs_command_build(cmd, AM_HAL_BLE_SET_BD_ADDR_OPCODE, AM_HAL_BLE_SET_BD_ADDR_LENGTH, addr);
-    am_hal_ble_blocking_hci_write(s_ble, AM_HAL_BLE_RAW, cmd, AM_HAL_BLE_SET_BD_ADDR_LENGTH);
-    BLEIF->BLEDBG_b.IOCLKON = 1;
-    for (int i = 0; i < 500 && !BLEIF->BSTATUS_b.BLEIRQ; i++)
-        vTaskDelay(pdMS_TO_TICKS(1));
-    uint32_t len = 0;
-    am_hal_ble_blocking_hci_read(s_ble, s_rx, &len); /* command complete, not for the host */
 }
 
 static int start(void)
@@ -204,7 +217,6 @@ static int start(void)
     }
 
     am_hal_ble_tx_power_set(s_ble, TX_POWER_0_DBM);
-    set_address();
 
     if (xTaskCreate(task, "hci", 512, NULL, configMAX_PRIORITIES - 1, &s_task) != pdPASS)
         return -1;
@@ -248,15 +260,17 @@ int ble_transport_to_ll_iso_impl(struct os_mbuf *om)
 
 void ble_transport_ll_init(void) {}
 
-/* For NimBLEDevice::setPower(): the highest level at or below dbm, or the lowest. Needs the radio started. */
+/* For NimBLEDevice::setPower(): the highest level at or below dbm, or the lowest. The HCI task sets it when idle. */
 int ble_phy_tx_power_set(int dbm)
 {
     unsigned i = 0;
     while (i < 3 && s_levels[i].dbm > dbm)
         i++;
-    if (!s_ble || am_hal_ble_tx_power_set(s_ble, s_levels[i].code) != AM_HAL_STATUS_SUCCESS)
+    if (!s_task)
         return -1;
     s_dbm = s_levels[i].dbm;
+    s_power = i;
+    xTaskNotifyGive(s_task);
     return 0;
 }
 

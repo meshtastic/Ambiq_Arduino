@@ -405,7 +405,11 @@ static inline bool ble_npl_hw_is_in_critical(void)
 #ifndef NIMBLE_CFG_CONTROLLER
 #define NIMBLE_CFG_CONTROLLER 1
 #endif
+#if defined(ARDUINO_ARCH_AMBIQ) /* Ambiq: as on ESP32; a full queue blocks the HCI task, which must read the answer */
+#define NIMBLE_EVT_QUEUE_SIZE 32
+#else
 #define NIMBLE_EVT_QUEUE_SIZE 4
+#endif
 #else
 #define NIMBLE_EVT_QUEUE_SIZE 32
 #endif

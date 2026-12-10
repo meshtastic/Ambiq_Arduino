@@ -16,7 +16,7 @@ Unused here, and written for "every chip that is not an ESP32 is an nRF5":
 ## Added
 
 - `src/nimble/nimble/host/store/config/src/ble_store_ambiq.cpp`: keeps the bonds in the internal file system of the core (files `/nimble_*`), in place of the Mynewt config store or the NVS of the ESP32.
-- `src/nimble/nimble/transport/apollo3/src/apollo3_ble_hci.c`: the HCI transport, from mynewt-nimble `nimble/transport/apollo3`, rewritten for FreeRTOS. It starts the radio on the first HCI command, sets the device address from the chip ID, and provides `ble_phy_tx_power_set/get()` for `NimBLEDevice::setPower()`.
+- `src/nimble/nimble/transport/apollo3/src/apollo3_ble_hci.c`: the HCI transport, from mynewt-nimble `nimble/transport/apollo3`, rewritten for FreeRTOS. It starts the radio on the first HCI command, sets the device address from the chip ID after each HCI Reset of the host (the reset restores a default that is the same on every chip), and provides `ble_phy_tx_power_set/get()` for `NimBLEDevice::setPower()`.
 
 The settings are in `cores/ambiq/ext_nimble_config.h`, which NimBLE-Arduino includes on every chip except the ESP32. The core also provides `freertos/*.h` (the include path of the ESP32 and nRF5 cores), `uxGetCriticalNestingDepth()` and `Stream::getTimeout()`.
 

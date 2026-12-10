@@ -181,12 +181,19 @@ void HardwareSerial::flush()
             vTaskDelay(1);
 }
 
-// The upload tool of RAK's bootloader sends "AT+BOOT\r\n" to the firmware
+// The upload tool of RAK's bootloader sends "AT+BOOT\r\n" to the firmware. Only after 50 ms of silence, so that the
+// same bytes inside other data (Meshtastic's serial API) do not count.
 static void watchBootCommand(uint8_t c)
 {
     static const char command[] = "AT+BOOT\r";
     static unsigned matched;
-    matched = c == command[matched] ? matched + 1 : c == command[0];
+    static TickType_t last;
+    TickType_t now = xTaskGetTickCountFromISR();
+    bool quiet = now - last >= pdMS_TO_TICKS(50);
+    last = now;
+    matched = c == command[matched] ? matched + 1 : c == command[0] && quiet;
+    if (matched == 1 && !quiet)
+        matched = 0;
     if (!command[matched]) {
         matched = 0;
         soc_enter_bootloader();
