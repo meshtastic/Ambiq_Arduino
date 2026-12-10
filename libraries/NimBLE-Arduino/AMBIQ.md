@@ -13,6 +13,10 @@ Unused here, and written for "every chip that is not an ESP32 is an nRF5":
 - `src/nimble/porting/nimble/src/hal_timer.c`, `os_cputime.c`, `os_cputime_pwr2.c` (timers of the controller, nRF only)
 - `src/nimble/nimble/host/mesh` (stale code that does not compile without its own settings)
 
+Not part of the library build:
+
+- `README.md`, `CHANGELOG.md`, `docs/`, `examples/`, `.github/`, `.clang-format`, `.gitignore`
+
 ## Added
 
 - `src/nimble/nimble/host/store/config/src/ble_store_ambiq.cpp`: keeps the bonds in the internal file system of the core (files `/nimble_*`), in place of the Mynewt config store or the NVS of the ESP32.

@@ -5,18 +5,18 @@
 
 void soc_init(void)
 {
-    // Phase 8: low power init, SIMO buck, caches
+    // Not implemented yet: low power init, SIMO buck, caches
 }
 
 void soc_sleep(void)
 {
-    // Phase 8: deep sleep
+    // Not implemented yet: deep sleep
     am_hal_sysctrl_sleep(AM_HAL_SYSCTRL_SLEEP_NORMAL);
 }
 
 void soc_power_off(uint32_t ms)
 {
-    (void)ms; // Phase 8
+    (void)ms; // Not implemented yet: restarts at once instead of sleeping
     NVIC_SystemReset();
 }
 
@@ -40,8 +40,8 @@ volatile uint32_t *(portInputRegister)(uint32_t port)
     return &GPIO->RD0 + port;
 }
 
-// Phase 8: the rest of this file. Until then attachInterrupt(), analogRead(), SPI and Wire fail, and the linker script
-// has no file system area.
+// Not implemented yet: the rest of this file. Until then attachInterrupt(), analogRead(), SPI and Wire fail, and the
+// linker script has no file system area.
 bool soc_pin_irq_enable(unsigned pin, unsigned mode)
 {
     return false;

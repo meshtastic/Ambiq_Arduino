@@ -43,7 +43,7 @@ Arduino core for Ambiq Apollo3 and Apollo510, consumed only through `platform-am
 
 To update, replace every file, including `LICENSE.md`, with the one from the new tag. Add a new upstream file only if the build needs it.
 
-**TODO: track upstream with a custom Renovate manager once this repo is on GitHub.** `renovate.json` in `platform-nordicnrf54` shows the pattern.
+**TODO: track upstream with a custom Renovate manager.** `renovate.json` in `meshtastic/platform-nordicnrf54` shows the pattern.
 
 - Match `tskKERNEL_VERSION_NUMBER` in `include/task.h`, with datasource `github-tags` and package `FreeRTOS/FreeRTOS-Kernel`.
 - Use the versioning `regex:^V(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$`. `semver-coerced`, the setting in the Meshtastic firmware, does not fit: it reads the old tag `V202110.00-SMP` as 202110.0.0 and does not treat tags with an uppercase `V` as stable.
