@@ -25,7 +25,11 @@
 #define MYNEWT_VAL_BLE_GATT_READ_MAX_ATTRS (4)
 #define MYNEWT_VAL_BLE_HCI_EVT_HI_BUF_COUNT (2)
 
-// Also needed by the C sources, which do not see nimconfig.h. The values are its defaults.
+// Also needed by the C sources, which do not see nimconfig.h. The defaults are its defaults, a project can set them.
+#ifndef CONFIG_BT_NIMBLE_MAX_CONNECTIONS
 #define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 3
+#endif
 #define MYNEWT_VAL_BLE_MAX_CONNECTIONS (CONFIG_BT_NIMBLE_MAX_CONNECTIONS)
+#ifndef CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE
 #define CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE 4096
+#endif
