@@ -38,8 +38,8 @@ uint32_t analogRead(uint32_t pin)
 }
 
 // Seed material for keys, behind getentropy() and arc4random() of libc. Apollo3 has no random number generator, so this
-// hashes the noise of the ADC: 4096 samples for 32 bytes, about 25 ms.
-// The noise has not been measured on real parts yet. Until then nothing is known about its quality.
+// hashes the noise of the ADC: 4096 samples for 32 bytes, about 25 ms. SHA-256 needs 0.08 bits of min-entropy per sample;
+// one RAK11720 measured about 5 (the random example of platform-ambiq).
 __attribute__((used)) int _getentropy(void *buffer, size_t size)
 {
     static uint32_t s_calls;

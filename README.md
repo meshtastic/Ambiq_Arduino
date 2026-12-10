@@ -40,7 +40,7 @@ pio run -d platform-ambiq/examples/blink
 | `Serial`, `Serial1` | An open port needs its clock and raises the sleep current. Call `Serial.end()` for the lowest current. The buffers have 256 bytes each way (`SERIAL_BUFFER_SIZE`) |
 | `attachInterrupt()` | `RISING`, `FALLING` and `CHANGE`, no levels. Handlers may call FreeRTOS functions that end in `FromISR` |
 | `analogRead()` | 14 bits, 10 by default. The range is 2.0 or 1.5 V, not the supply |
-| `random()` | The same sequence after every start, until `randomSeed()`. For keys use `getentropy()`, but see the warning in `analog.c` |
+| `random()` | The same sequence after every start, until `randomSeed()`. For keys use `getentropy()`, which hashes the noise of the ADC (measured on one module, see `analog.c`) |
 | `SPI`, `SPI1` | Full duplex, polling. Tasks that share a bus need their own lock. The hardware has power between `beginTransaction()` and `endTransaction()` |
 | `Wire` | Master with 100 or 400 kHz, up to 256 bytes per transfer. One task at a time |
 | `InternalFS` | LittleFS with 96 KB, API of the Adafruit nRF cores. Can be used from several tasks. Writing stops everything else for up to 20 ms at a time |
