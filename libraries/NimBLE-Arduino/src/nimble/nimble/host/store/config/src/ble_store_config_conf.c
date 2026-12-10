@@ -17,7 +17,7 @@
  * under the License.
  */
 
-#ifndef ESP_PLATFORM
+#if !defined(ESP_PLATFORM) && !defined(ARDUINO_ARCH_AMBIQ) /* Ambiq: ble_store_ambiq.cpp */
 
 #include "nimble/porting/nimble/include/syscfg/syscfg.h"
 

@@ -15,6 +15,7 @@ Unused here, and written for "every chip that is not an ESP32 is an nRF5":
 
 ## Added
 
+- `src/nimble/nimble/host/store/config/src/ble_store_ambiq.cpp`: keeps the bonds in the internal file system of the core (files `/nimble_*`), in place of the Mynewt config store or the NVS of the ESP32.
 - `src/nimble/nimble/transport/apollo3/src/apollo3_ble_hci.c`: the HCI transport, from mynewt-nimble `nimble/transport/apollo3`, rewritten for FreeRTOS. It starts the radio on the first HCI command, sets the device address from the chip ID, and provides `ble_phy_tx_power_set/get()` for `NimBLEDevice::setPower()`.
 
 The settings are in `cores/ambiq/ext_nimble_config.h`, which NimBLE-Arduino includes on every chip except the ESP32. The core also provides `freertos/*.h` (the include path of the ESP32 and nRF5 cores), `uxGetCriticalNestingDepth()` and `Stream::getTimeout()`.
@@ -28,4 +29,5 @@ Each change is marked with `Ambiq:` in the source.
 | `src/nimble/porting/nimble/include/syscfg/syscfg.h` | The generated defaults behind `#if 0` apply when the core defines `NIMBLE_SYSCFG_DEFAULTS` |
 | `src/nimble/porting/npl/freertos/include/nimble/nimble_npl_os.h` | Includes `ext_nimble_config.h` and keeps its `NIMBLE_CFG_CONTROLLER` |
 | `src/nimble/porting/npl/freertos/src/npl_os_freertos.c` | The nRF interrupt hooks only with `NIMBLE_CFG_CONTROLLER`, else `am_mcu_apollo.h` for the CMSIS registers |
+| `src/nimble/nimble/host/store/config/src/ble_store_config_conf.c` | Not compiled on the Ambiq core, which has `ble_store_ambiq.cpp` |
 | `src/NimBLEDevice.cpp` | `ble_phy.h` only with `NIMBLE_CFG_CONTROLLER`, else the declarations of the transport's functions |

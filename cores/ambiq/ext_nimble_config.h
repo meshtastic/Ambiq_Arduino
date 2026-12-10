@@ -25,6 +25,9 @@
 #define MYNEWT_VAL_BLE_GATT_READ_MAX_ATTRS (4)
 #define MYNEWT_VAL_BLE_HCI_EVT_HI_BUF_COUNT (2)
 
+// Bonds survive a restart, in the internal file system (ble_store_ambiq.cpp in NimBLE-Arduino)
+#define MYNEWT_VAL_BLE_STORE_CONFIG_PERSIST (1)
+
 // Also needed by the C sources, which do not see nimconfig.h. The defaults are its defaults, a project can set them.
 #ifndef CONFIG_BT_NIMBLE_MAX_CONNECTIONS
 #define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 3
