@@ -1604,7 +1604,12 @@ ble_gap_conn_broken(uint16_t conn_handle, int reason)
         if (slave_conn[conn_handle]) {
             slave_conn[conn_handle] = 0;
 	} else {
+	    /* Ambiq: send it anyway. The connect event waits for the remote version and features; when the controller
+	     * does not answer one of these reads, the application would never learn that the link is gone, and never
+	     * advertise again. */
+#ifndef ARDUINO_ARCH_AMBIQ
 	    send = 0;
+#endif
 	}
     }
 
