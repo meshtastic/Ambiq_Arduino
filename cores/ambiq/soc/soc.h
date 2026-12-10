@@ -16,6 +16,8 @@ void soc_init(void);
 
 // Sleeps until an interrupt is pending. Called and returns with PRIMASK set.
 void soc_sleep(void);
+// Powers all peripherals down, sleeps deep for ms (UINT32_MAX: until a reset) and then restarts the chip
+void soc_power_off(uint32_t ms) __attribute__((noreturn));
 
 // Powers the UART up at the pins, with FIFOs on. format is one of the SERIAL_8N1 values. Returns false if the baud rate
 // or a pin is not possible.

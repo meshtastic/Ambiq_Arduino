@@ -34,6 +34,38 @@ void soc_sleep(void)
     am_hal_sysctrl_sleep(AM_HAL_SYSCTRL_SLEEP_DEEP);
 }
 
+// Only the system timer runs, with both compares as in tick.c (ERR026). Interrupts stay masked, so the tick handler
+// never runs and a pending compare only ends the sleep.
+void soc_power_off(uint32_t ms)
+{
+    __disable_irq();
+    for (unsigned i = 0; i < sizeof(NVIC->ICER) / sizeof(NVIC->ICER[0]); i++) {
+        NVIC->ICER[i] = ~0u;
+        NVIC->ICPR[i] = ~0u;
+    }
+    for (int p = AM_HAL_PWRCTRL_PERIPH_NONE + 1; p < AM_HAL_PWRCTRL_PERIPH_MAX; p++)
+        am_hal_pwrctrl_periph_disable((am_hal_pwrctrl_periph_e)p);
+
+    const uint32_t compares = AM_HAL_STIMER_INT_COMPAREA | AM_HAL_STIMER_INT_COMPAREB;
+    am_hal_stimer_int_enable(compares);
+    NVIC_EnableIRQ(STIMER_CMPR0_IRQn);
+    NVIC_EnableIRQ(STIMER_CMPR1_IRQn);
+    uint64_t left = (uint64_t)ms * 32768 / 1000;
+    do {
+        uint32_t step = left > (1UL << 30) ? (1UL << 30) : (uint32_t)left; // 9 hours at most
+        am_hal_stimer_int_clear(compares);
+        NVIC_ClearPendingIRQ(STIMER_CMPR0_IRQn);
+        NVIC_ClearPendingIRQ(STIMER_CMPR1_IRQn);
+        am_hal_stimer_compare_delta_set(0, step < 4 ? 4 : step);
+        am_hal_stimer_compare_delta_set(1, step < 4 ? 5 : step + 1);
+        while (!(am_hal_stimer_int_status_get(false) & compares))
+            am_hal_sysctrl_sleep(AM_HAL_SYSCTRL_SLEEP_DEEP);
+        if (ms != UINT32_MAX)
+            left -= step;
+    } while (left);
+    NVIC_SystemReset();
+}
+
 // The pads that can be I2C pins have pull-ups from 1.5 to 24 kOhm, and "weak" selects 1.5 kOhm there.
 static bool has_i2c_pullup(uint32_t pin)
 {

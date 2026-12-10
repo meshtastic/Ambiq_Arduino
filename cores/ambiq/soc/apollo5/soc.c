@@ -14,6 +14,12 @@ void soc_sleep(void)
     am_hal_sysctrl_sleep(AM_HAL_SYSCTRL_SLEEP_NORMAL);
 }
 
+void soc_power_off(uint32_t ms)
+{
+    (void)ms; // Phase 8
+    NVIC_SystemReset();
+}
+
 void pinMode(uint32_t pin, uint32_t mode)
 {
     am_hal_gpio_pincfg_t cfg = mode == OUTPUT ? am_hal_gpio_pincfg_output_with_read : am_hal_gpio_pincfg_input;
