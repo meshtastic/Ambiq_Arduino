@@ -27,7 +27,7 @@ Each change is marked with `Ambiq:` in the source.
 | File | Change |
 |---|---|
 | `src/nimble/porting/nimble/include/syscfg/syscfg.h` | The generated defaults behind `#if 0` apply when the core defines `NIMBLE_SYSCFG_DEFAULTS` |
-| `src/nimble/porting/npl/freertos/include/nimble/nimble_npl_os.h` | Includes `ext_nimble_config.h` and keeps its `NIMBLE_CFG_CONTROLLER` |
+| `src/nimble/porting/npl/freertos/include/nimble/nimble_npl_os.h` | Includes `ext_nimble_config.h` and keeps its `NIMBLE_CFG_CONTROLLER`; an event queue of 32 as on the ESP32, since a full queue blocks the HCI task |
 | `src/nimble/porting/npl/freertos/src/npl_os_freertos.c` | The nRF interrupt hooks only with `NIMBLE_CFG_CONTROLLER`, else `am_mcu_apollo.h` for the CMSIS registers |
 | `src/nimble/nimble/host/store/config/src/ble_store_config_conf.c` | Not compiled on the Ambiq core, which has `ble_store_ambiq.cpp` |
 | `src/NimBLEDevice.cpp` | `ble_phy.h` only with `NIMBLE_CFG_CONTROLLER`, else the declarations of the transport's functions |
