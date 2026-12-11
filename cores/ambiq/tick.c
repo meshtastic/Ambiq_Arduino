@@ -8,6 +8,7 @@
 #include "Arduino.h"
 #include "am_mcu_apollo.h"
 #include "soc/soc.h"
+#include <sys/time.h>
 
 _Static_assert(configPRIO_BITS == __NVIC_PRIO_BITS, "configPRIO_BITS does not match the part");
 
@@ -66,6 +67,18 @@ uint32_t millis(void)
 uint32_t micros(void)
 {
     return time_now() * 15625 >> 9;
+}
+
+// Uptime for gettimeofday() and time(), as on other boards without a calendar clock. Only libc calls it.
+__attribute__((used)) int _gettimeofday(struct timeval *tv, void *tz)
+{
+    (void)tz;
+    if (tv) {
+        uint64_t now = time_now();
+        tv->tv_sec = now >> 15;
+        tv->tv_usec = (now & 0x7FFF) * 15625 >> 9;
+    }
+    return 0;
 }
 
 void delay(uint32_t ms)

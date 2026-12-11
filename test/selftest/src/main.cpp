@@ -2,6 +2,7 @@
 // Tests the core on the board or in Renode (test/renode/run.py). Prints PASS or FAIL for each test.
 #include <Arduino.h>
 #include <malloc.h>
+#include <sys/time.h>
 
 static int s_failed;
 
@@ -108,6 +109,13 @@ static void testClocks()
     us = micros() - us;
     long error = (long)(tick * 1000000ULL / configTICK_RATE_HZ) - (long)us;
     check("ticks catch up", labs(error) < 2100, error);
+
+    // Uptime, from the same counts as micros()
+    timeval tv{};
+    bool ok = gettimeofday(&tv, nullptr) == 0;
+    us = micros();
+    long behind = (long)(us - (uint32_t)(tv.tv_sec * 1000000ULL + tv.tv_usec));
+    check("gettimeofday gives the uptime", ok && tv.tv_usec < 1000000 && behind >= 0 && behind < 1000, behind);
 }
 
 static void timerCallback(TimerHandle_t timer)
