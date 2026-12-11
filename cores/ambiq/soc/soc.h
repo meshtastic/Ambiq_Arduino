@@ -77,6 +77,10 @@ void tick_init(void);
 // True in a task that may wait: the scheduler runs and interrupts are not masked.
 bool can_block(void);
 
+// Sleeps with PRIMASK set until the system timer has counted this far, at most 2^30. Takes the compares of the tick,
+// which goes on when interrupts are unmasked. Needs the compare interrupts enabled in the NVIC.
+void tick_sleep_masked(uint32_t counts);
+
 #ifdef __cplusplus
 }
 #endif

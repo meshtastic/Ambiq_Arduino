@@ -426,6 +426,7 @@ TIMER = {
     "normal": [],
     "counter wraps after 2 s": ["sysbus.stimer StartCount 0xFFFF0000", "sysbus.stimer Reset"],
     "compare A skipped (ERR026)": ["sysbus.stimer SkipEvery 3"],
+    "clear of the status lands late": ["sysbus.stimer PostedClear true"],
 }
 CASES = {
     "peripherals": {

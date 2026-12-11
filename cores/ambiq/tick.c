@@ -132,6 +132,23 @@ static void wake_at(uint32_t target, uint32_t now)
 #endif
 }
 
+void tick_sleep_masked(uint32_t counts)
+{
+    // Clear after the new compares are set: an old one can match until the HAL turns it off, and would end the sleep
+    // at once. The new ones are at least MIN_DELTA away.
+    wake_at(counts, 0);
+    am_hal_stimer_int_clear(COMPARE_INTS);
+    // The clear can still wait in the bus. If the line is up when the NVIC is cleared, the NVIC sets the interrupt
+    // pending again, and with PRIMASK set nothing clears it: each sleep would end at once.
+    (void)am_hal_stimer_int_status_get(false);
+    NVIC_ClearPendingIRQ(STIMER_CMPR0_IRQn);
+#ifdef AM_PART_APOLLO3
+    NVIC_ClearPendingIRQ(STIMER_CMPR1_IRQn);
+#endif
+    while (!(am_hal_stimer_int_status_get(false) & COMPARE_INTS))
+        soc_sleep();
+}
+
 void STIMER_CMPR0_IRQHandler(void)
 {
     am_hal_stimer_int_clear(COMPARE_INTS);

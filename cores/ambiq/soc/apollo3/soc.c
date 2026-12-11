@@ -53,13 +53,7 @@ void soc_power_off(uint32_t ms)
     uint64_t left = (uint64_t)ms * 32768 / 1000;
     do {
         uint32_t step = left > (1UL << 30) ? (1UL << 30) : (uint32_t)left; // 9 hours at most
-        am_hal_stimer_int_clear(compares);
-        NVIC_ClearPendingIRQ(STIMER_CMPR0_IRQn);
-        NVIC_ClearPendingIRQ(STIMER_CMPR1_IRQn);
-        am_hal_stimer_compare_delta_set(0, step < 4 ? 4 : step);
-        am_hal_stimer_compare_delta_set(1, step < 4 ? 5 : step + 1);
-        while (!(am_hal_stimer_int_status_get(false) & compares))
-            am_hal_sysctrl_sleep(AM_HAL_SYSCTRL_SLEEP_DEEP);
+        tick_sleep_masked(step);
         if (ms != UINT32_MAX)
             left -= step;
     } while (left);

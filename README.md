@@ -52,7 +52,7 @@ The release and tag archives of GitHub do not contain the submodules `system/hal
 
 ## Test
 
-`test/selftest` and `test/peripherals` print PASS or FAIL for each test on the serial port. The same images run in Renode 1.17.1, and so do the examples of `platform-ambiq` except `blink` and `ble_peripheral` (no BLE in the emulator). `deepsleep` runs there only in its env `rak11720`, not in `rak11720_power_off`. `test/renode/sx1262.cs` is a model of the radio, written from its datasheet. `lora_pingpong` runs on two emulated boards that share the air:
+`test/selftest` and `test/peripherals` print PASS or FAIL for each test on the serial port. The same images run in Renode 1.17.1, and so do the examples of `platform-ambiq` except `blink` and `ble_peripheral` (no BLE in the emulator). `deepsleep` runs there only in its env `rak11720`, not in `rak11720_power_off`. The env `rak11720_tick_wrap` of `test/selftest` starts shortly before the FreeRTOS tick count wraps. `test/renode/sx1262.cs` is a model of the radio, written from its datasheet. `lora_pingpong` runs on two emulated boards that share the air:
 
 ```
 pio run -d Ambiq_Arduino/test/selftest

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Tests the core on the board or in Renode (test/renode/run.py). Prints PASS or FAIL for each test.
 #include <Arduino.h>
+#include <am_mcu_apollo.h>
+#include <limits.h>
 #include <malloc.h>
+#include <soc/soc.h>
 #include <sys/time.h>
 
 static int s_failed;
@@ -116,6 +119,37 @@ static void testClocks()
     us = micros();
     long behind = (long)(us - (uint32_t)(tv.tv_sec * 1000000ULL + tv.tv_usec));
     check("gettimeofday gives the uptime", ok && tv.tv_usec < 1000000 && behind >= 0 && behind < 1000, behind);
+}
+
+// soc_power_off() sleeps through this. An old compare that matches while it sets the new ones must not end the sleep,
+// and a compare that has matched before must not keep the chip awake.
+static void testMaskedSleep()
+{
+    long shortest = LONG_MAX;
+    uint32_t mostSleeps = 0;
+    Serial.flush();
+    noInterrupts();
+    // Only the timer, as in soc_power_off(). A pending interrupt of the UART would keep the chip awake.
+    uint32_t enabled[sizeof(NVIC->ISER) / sizeof(NVIC->ISER[0])];
+    for (unsigned i = 0; i < sizeof(enabled) / sizeof(enabled[0]); i++) {
+        enabled[i] = NVIC->ISER[i];
+        NVIC->ICER[i] = ~0u;
+    }
+    NVIC_EnableIRQ(STIMER_CMPR0_IRQn);
+    NVIC_EnableIRQ(STIMER_CMPR1_IRQn);
+    for (uint32_t us = 0; us <= 90; us++) {
+        am_hal_stimer_compare_delta_set(1, 2); // matches 31 to 61 us from now
+        delayMicroseconds(us);
+        uint32_t start = am_hal_stimer_counter_get(), sleeps = g_am_hal_sysctrl_sleep_count;
+        tick_sleep_masked(100);
+        shortest = min(shortest, (long)(am_hal_stimer_counter_get() - start));
+        mostSleeps = max(mostSleeps, g_am_hal_sysctrl_sleep_count - sleeps);
+    }
+    for (unsigned i = 0; i < sizeof(enabled) / sizeof(enabled[0]); i++)
+        NVIC->ISER[i] = enabled[i];
+    interrupts();
+    check("masked sleep is never short", shortest >= 100, shortest);
+    check("masked sleep stays asleep", mostSleeps <= 2, mostSleeps);
 }
 
 static void timerCallback(TimerHandle_t timer)
@@ -278,6 +312,7 @@ void setup()
     s_done = xSemaphoreCreateCounting(2, 0);
     testDelay();
     testClocks();
+    testMaskedSleep();
     testTimer();
     testTasks();
     testString();

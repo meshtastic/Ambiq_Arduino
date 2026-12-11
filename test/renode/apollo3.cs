@@ -43,7 +43,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         public void Reset()
         {
             config = Freeze;
-            enable = status = 0;
+            enable = status = postedClear = 0;
             counter.Reset();
             counter.Value = StartCount * Steps;
             for(var i = 0; i < 8; i++)
@@ -57,6 +57,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         public uint ReadDoubleWord(long offset)
         {
             Sync();
+            LandClear();
             if(offset >= 0x150 && offset < 0x170)
             {
                 return compareValue[(offset - 0x150) / 4];
@@ -74,6 +75,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         public void WriteDoubleWord(long offset, uint value)
         {
             Sync();
+            LandClear();
             if(offset >= 0x150 && offset < 0x170)
             {
                 var i = (int)(offset - 0x150) / 4;
@@ -89,7 +91,17 @@ namespace Antmicro.Renode.Peripherals.Timers
             {
             case 0x140: WriteConfig(value); break;
             case 0x300: enable = value; Update(); break;
-            case 0x308: status &= ~value; Update(); break;
+            case 0x308:
+                if(PostedClear)
+                {
+                    postedClear |= value;
+                }
+                else
+                {
+                    status &= ~value;
+                    Update();
+                }
+                break;
             case 0x30C: status |= value; Update(); break;
             default: this.Log(LogLevel.Error, "Write to unknown register 0x{0:X}", offset); break;
             }
@@ -103,6 +115,19 @@ namespace Antmicro.Renode.Peripherals.Timers
         // Erratum ERR026: every n-th time the counter steps over compare A. 0 turns it off.
         public uint SkipEvery { get; set; }
         public uint Skipped { get; private set; }
+        // A write to STMINTCLR lands only at the next access to the timer, as a write that still waits in the bus. Until
+        // then the interrupt lines stay up.
+        public bool PostedClear { get; set; }
+
+        private void LandClear()
+        {
+            if(postedClear != 0)
+            {
+                status &= ~postedClear;
+                postedClear = 0;
+                Update();
+            }
+        }
 
         private void Match(int i)
         {
@@ -197,7 +222,7 @@ namespace Antmicro.Renode.Peripherals.Timers
         private ulong Frequency => (config & 0xF) < 7 ? Frequencies[config & 0xF] : 0;
         private bool Running => (config & (Freeze | Clear)) == 0 && Frequency != 0;
 
-        private uint config, enable, status, matches;
+        private uint config, enable, status, matches, postedClear;
         private readonly uint[] compareValue = new uint[8];
         private readonly LimitTimer[] compare = new LimitTimer[8];
         private readonly LimitTimer counter;
